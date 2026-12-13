@@ -5,6 +5,9 @@ on:
     branches: [ main, master, yolo-apk ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,3 +30,11 @@ jobs:
         with:
           name: YoloSensorCam-apk
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Publish APK as release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk YoloSensorCam.apk
+          gh release delete latest-apk -y --cleanup-tag || true
+          gh release create latest-apk YoloSensorCam.apk --target ${{ github.sha }} --title "YOLO Sensor Cam APK" --notes "Latest build of YOLO Sensor Cam."
