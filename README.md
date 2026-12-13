@@ -34,7 +34,7 @@ Replace `yolov8n.onnx`, edit `LABELS` (and `SZ` if you change imgsz) in `app.js`
 ## CSV columns
 time, event, lat, lon, acc_m, speed_kmh, gps_heading, compass, alpha, beta, gamma,
 rot_a/b/g (°/s), acc_x/y/z, acc_mag (m/s²), det_count, detections (class:count;…).
-Logged every 250 ms plus a `HARSH_MOTION` row when |accel| > 4 m/s² or rotation > 150 °/s.
+Logged every 250 ms plus a `HARSH_MOTION` row when |accel| > 7 m/s² or rotation > 250 °/s.
 Saved to `Downloads/YoloSensorCam/`.
 
 ## Debugging

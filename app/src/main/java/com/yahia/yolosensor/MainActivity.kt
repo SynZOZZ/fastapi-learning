@@ -3,7 +3,11 @@ package com.yahia.yolosensor
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
+import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -31,6 +35,37 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
+    private var gpsWanted = false
+    private val lm by lazy { getSystemService(Context.LOCATION_SERVICE) as LocationManager }
+    private val locListener = object : LocationListener {
+        override fun onLocationChanged(l: Location) = sendLocation(l)
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+    }
+
+    private fun sendLocation(l: Location) {
+        fun n(ok: Boolean, v: Double) = if (ok) v.toString() else "null"
+        val js = "window.nativeLocation&&window.nativeLocation(${l.latitude},${l.longitude}," +
+            "${n(l.hasAccuracy(), l.accuracy.toDouble())},${n(l.hasSpeed(), l.speed.toDouble())}," +
+            "${n(l.hasBearing(), l.bearing.toDouble())},${n(l.hasAltitude(), l.altitude)},'${l.provider ?: ""}')"
+        runOnUiThread { web.evaluateJavascript(js, null) }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startLocation() {
+        if (!gpsWanted || !granted(Manifest.permission.ACCESS_FINE_LOCATION)) return
+        lm.removeUpdates(locListener)
+        val providers = lm.allProviders
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            if (p in providers) {
+                lm.requestLocationUpdates(p, 500L, 0f, locListener, mainLooper)
+                lm.getLastKnownLocation(p)?.let { sendLocation(it) }
+            }
+        }
+    }
+
+    override fun onResume() { super.onResume(); startLocation() }
+    override fun onPause() { lm.removeUpdates(locListener); super.onPause() }
     private val perms = arrayOf(
         Manifest.permission.CAMERA,
         Manifest.permission.ACCESS_FINE_LOCATION,
@@ -116,6 +151,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Called from JS: Android.saveCsv(name, text) → saves to Downloads/YoloSensorCam */
     inner class Bridge {
+        @JavascriptInterface
+        fun startGps() { gpsWanted = true; runOnUiThread { startLocation() } }
+
         @JavascriptInterface
         fun saveCsv(name: String, content: String): String = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

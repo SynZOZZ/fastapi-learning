@@ -34,13 +34,26 @@ async function loadModel(){
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
   const model = await fetchProgress('yolov8n.onnx');
   $('msg').textContent = 'Initialising runtime…';
-  const eps = navigator.gpu ? [['webgpu'], ['wasm']] : [['wasm']];
-  for(const ep of eps){
-    try{ session = await ort.InferenceSession.create(model, { executionProviders: ep, graphOptimizationLevel:'all' });
-         $('ep').textContent = ep[0].toUpperCase() + (ep[0]==='wasm' ? ` ×${ort.env.wasm.numThreads}` : ''); break; }
-    catch(e){ console.warn('EP failed', ep, e); }
+  // CPU (WASM) is the reference; WebGPU is only used if it reproduces the CPU output.
+  const wasm = await ort.InferenceSession.create(model, { executionProviders:['wasm'], graphOptimizationLevel:'all' });
+  session = wasm; let label = `CPU ×${ort.env.wasm.numThreads}`;
+  if(navigator.gpu){
+    try{
+      $('msg').textContent = 'Testing GPU…';
+      const gpu = await ort.InferenceSession.create(model, { executionProviders:['webgpu'] });
+      const t = new Float32Array(3*SZ*SZ); let x = 12345;
+      for(let i=0;i<t.length;i++){ x = (x*1103515245+12345) & 0x7fffffff; t[i] = ((i % SZ) / SZ + (x % 1000)/4000) % 1; }
+      const n = wasm.inputNames[0], o = wasm.outputNames[0];
+      const a = (await wasm.run({[n]: new ort.Tensor('float32', t, [1,3,SZ,SZ])}))[o].data;
+      const b = (await gpu.run({[n]: new ort.Tensor('float32', t.slice(), [1,3,SZ,SZ])}))[o].data;
+      const N = a.length/84; let dBox=0, dCls=0;
+      for(let i=0;i<a.length;i++){ const d=Math.abs(a[i]-b[i]); if(i<4*N) dBox=Math.max(dBox,d); else dCls=Math.max(dCls,d); }
+      console.log('GPU check', dBox, dCls);
+      if(dBox < 3 && dCls < 0.03 && !isNaN(dBox+dCls)){ session = gpu; label = 'GPU'; }
+      else { gpu.release?.(); toast('GPU output wrong on this phone — using CPU'); }
+    }catch(e){ console.warn('WebGPU unavailable', e); }
   }
-  if(!session) throw new Error('Could not create ONNX session');
+  $('ep').textContent = label;
   inName = session.inputNames[0]; outName = session.outputNames[0];
   // warm-up
   await session.run({ [inName]: new ort.Tensor('float32', input, [1,3,SZ,SZ]) });
@@ -122,14 +135,19 @@ function loop(){
 }
 
 // ---------- GPS ----------
+function setLoc(lat, lon, acc, spd, hdg, alt, src){
+  Object.assign(S,{ lat, lon, acc, spd: spd==null?null:spd*3.6, hdg, alt });
+  $('lat').textContent=f(S.lat,6); $('lon').textContent=f(S.lon,6); $('acc').textContent=f(S.acc,0)+' m'+(src?' '+src:'');
+  $('spd').textContent=f(S.spd,1)+' km/h'; $('gh').textContent=f(S.hdg,0)+'°'; $('alt').textContent=f(S.alt,0)+' m';
+}
+window.nativeLocation = setLoc;   // called by the Android app with native GPS fixes
 function startGPS(){
+  $('lat').textContent = 'Searching…';
+  if(window.Android && Android.startGps){ Android.startGps(); return; }
   if(!navigator.geolocation){ toast('GPS not available'); return; }
-  navigator.geolocation.watchPosition(p=>{
-    const c=p.coords; Object.assign(S,{ lat:c.latitude, lon:c.longitude, acc:c.accuracy,
-      spd:c.speed==null?null:c.speed*3.6, hdg:c.heading, alt:c.altitude });
-    $('lat').textContent=f(S.lat,6); $('lon').textContent=f(S.lon,6); $('acc').textContent=f(S.acc,0)+' m';
-    $('spd').textContent=f(S.spd,1)+' km/h'; $('gh').textContent=f(S.hdg,0)+'°'; $('alt').textContent=f(S.alt,0)+' m';
-  }, e=>toast('GPS: '+e.message), { enableHighAccuracy:true, maximumAge:0, timeout:20000 });
+  navigator.geolocation.watchPosition(p=>{ const c=p.coords;
+    setLoc(c.latitude, c.longitude, c.accuracy, c.speed, c.heading, c.altitude, '');
+  }, e=>toast('GPS: '+e.message), { enableHighAccuracy:true, maximumAge:0, timeout:30000 });
 }
 
 // ---------- gyroscope / motion ----------
@@ -156,7 +174,7 @@ function startSensors(){
     const rot = Math.hypot(S.ra,S.rb,S.rg);
     $('rr').textContent=f(rot,0); $('am').textContent=f(S.amag,2);
     const now=performance.now();
-    if((S.amag>4 || rot>150) && now-lastEvent>1500){      // harsh motion / sharp turn
+    if((S.amag>7 || rot>250) && now-lastEvent>2000){      // harsh motion / sharp turn
       lastEvent=now; events++; $('ev').textContent=events;
       if(logging) push('HARSH_MOTION');
       if(navigator.vibrate) navigator.vibrate(80);
