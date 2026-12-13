@@ -11,16 +11,24 @@ android {
         applicationId = "com.yahia.yolosensor"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
+    }
+
+    signingConfigs {
+        create("basira") {
+            storeFile = file("basira.keystore")
+            storePassword = "basira123"
+            keyAlias = "basira"
+            keyPassword = "basira123"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so the release APK installs directly.
-            // Replace with your own keystore before publishing to Play Store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Fixed key so every new build installs as an update over the old one.
+            signingConfig = signingConfigs.getByName("basira")
         }
     }
     compileOptions {

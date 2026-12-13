@@ -35,6 +35,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk YoloSensorCam.apk
+          cp app/build/outputs/apk/release/app-release.apk Basira.apk
           gh release delete latest-apk -y --cleanup-tag || true
-          gh release create latest-apk YoloSensorCam.apk --target ${{ github.sha }} --title "YOLO Sensor Cam APK" --notes "Latest build of YOLO Sensor Cam."
+          gh release create latest-apk Basira.apk --target ${{ github.sha }} --title "Basira (بصيرة) APK" --notes "Latest build of Basira — vision assistant for blind users."

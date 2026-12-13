@@ -1,55 +1,54 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>YOLO Sensor Cam</title>
+<title>بصيرة</title>
 <style>
-:root{--bg:#05080c;--ink:#e9f1f7;--dim:#8aa0b2;--acc:#00e08a;--warn:#ffb020;--bad:#ff4d5e;--card:rgba(8,14,20,.78)}
+:root{--bg:#000;--ink:#f2f6f9;--dim:#8ea3b3;--acc:#ffd400;--bad:#ff4d5e;--ok:#00e08a;--card:rgba(14,20,26,.92)}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,Roboto,"Noto Sans Arabic",sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 #stage{position:fixed;inset:0}
 video,#ov{position:absolute;inset:0;width:100%;height:100%}
 video{object-fit:cover}
-.hud{position:absolute;left:0;right:0;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;display:flex;gap:6px;flex-wrap:wrap;top:0}
-.pill{background:var(--card);border-radius:999px;padding:5px 10px;font-size:12px;font-variant-numeric:tabular-nums;backdrop-filter:blur(6px)}
-.pill b{color:var(--acc);font-weight:600}
-#rec.on{background:var(--bad);color:#fff}
-#panel{position:absolute;left:0;right:0;bottom:0;background:var(--card);backdrop-filter:blur(10px);border-radius:16px 16px 0 0;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);max-height:60%;overflow-y:auto;transition:transform .25s}
-#panel.min .body{display:none}
-.grab{width:40px;height:4px;border-radius:2px;background:#ffffff40;margin:0 auto 8px}
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}
-.box{background:#ffffff0d;border-radius:10px;padding:7px 8px}
-.box small{display:block;color:var(--dim);font-size:11px}
-.box span{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
-h3{margin:8px 0 6px;font-size:12px;color:var(--dim);font-weight:500}
-#dets{display:flex;flex-wrap:wrap;gap:5px;min-height:24px}
-.tag{background:#00e08a22;color:var(--acc);border-radius:6px;padding:3px 8px;font-size:12px}
-.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-button{flex:1 1 30%;min-height:44px;border:0;border-radius:10px;background:#ffffff14;color:var(--ink);font:600 13px system-ui;padding:0 8px}
-button:active{background:#ffffff2a}
-button.pri{background:var(--acc);color:#002414}
+.hud{position:absolute;inset-inline:0;top:0;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;display:flex;gap:6px;flex-wrap:wrap;direction:ltr;z-index:3}
+.pill{background:rgba(0,0,0,.65);border-radius:999px;padding:5px 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.pill b{color:var(--ok)}
+#recp.on{background:var(--bad);color:#fff}
+#dark{position:absolute;inset:0;background:#000;display:none;align-items:center;justify-content:center;text-align:center;padding:30px;color:#3a4650;font-size:20px;z-index:2}
+#gear{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 16px);inset-inline-start:16px;z-index:4;width:56px;height:56px;border-radius:50%;border:0;background:#1d2730;color:#cfd8df;font-size:26px}
+#sheet{position:fixed;inset:0;z-index:5;background:#0b1117;overflow-y:auto;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px);display:none}
+#sheet h2{margin:0 0 4px;font-size:30px;line-height:1.1}
+#sheet h3{margin:22px 0 8px;font-size:14px;color:var(--dim);font-weight:600}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #1c2731}
+.row label{flex:1}
+.row small{display:block;color:var(--dim);font-size:13px}
+input[type=text],input[type=tel],input[type=number],select{font:16px system-ui;padding:10px;border-radius:10px;border:1px solid #2a3844;background:#121b23;color:var(--ink);width:100%}
+input[type=range]{accent-color:var(--acc);width:100%}
+input[type=checkbox]{width:28px;height:28px;accent-color:var(--acc)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+button.b{flex:1 1 40%;min-height:50px;border:0;border-radius:12px;background:#1d2730;color:var(--ink);font:600 16px system-ui}
+button.pri{background:var(--acc);color:#1a1500}
 button.red{background:var(--bad);color:#fff}
-label.sl{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);margin-top:8px}
-input[type=range]{flex:1;accent-color:var(--acc)}
-#horizon{position:absolute;right:10px;top:calc(env(safe-area-inset-top) + 48px);width:74px;height:74px;border-radius:50%;background:var(--card);overflow:hidden;border:2px solid #ffffff30}
-#hz{position:absolute;left:-50%;top:50%;width:200%;height:200%;background:#1a6b4a;transform-origin:50% 0}
-#hcross{position:absolute;left:50%;top:50%;width:30px;height:2px;margin-left:-15px;background:var(--warn)}
-#compass{position:absolute;right:10px;top:calc(env(safe-area-inset-top) + 130px);width:74px;text-align:center;font-size:11px}
-#needle{width:0;height:0;margin:0 auto;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:22px solid var(--bad);transition:transform .1s}
-#splash{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;z-index:9}
-#splash h1{margin:0;font-size:30px;line-height:1.05}
-#bar{width:220px;height:6px;border-radius:3px;background:#ffffff1a;overflow:hidden}
-#bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
-#toast{position:fixed;left:50%;bottom:45%;transform:translateX(-50%);background:#000c;padding:8px 14px;border-radius:8px;display:none;z-index:10}
+#info{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;direction:ltr}
+#info div{background:#121b23;border-radius:10px;padding:8px 10px;font-size:13px;color:var(--dim)}
+#info b{display:block;color:var(--ink);font-size:16px;font-variant-numeric:tabular-nums}
+#help li{margin-bottom:6px}
+#splash{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;z-index:9}
+#splash h1{margin:0;font-size:46px;line-height:1.05;color:var(--acc)}
+#bar{width:220px;height:6px;border-radius:3px;background:#ffffff1a;overflow:hidden;direction:ltr}
+#bar i{display:block;height:100%;width:0;background:var(--acc)}
+#toast{position:fixed;left:50%;bottom:40%;transform:translateX(-50%);background:#000d;border:1px solid #333;padding:10px 16px;border-radius:10px;display:none;z-index:10;max-width:90%}
 </style>
 </head>
 <body>
 <div id="splash">
-  <h1>YOLO Sensor Cam</h1>
-  <div id="msg" style="color:var(--dim)">Loading YOLOv8n model…</div>
+  <h1>بصيرة</h1>
+  <div style="color:var(--dim)">مساعد الرؤية · Basira</div>
+  <div id="msg" style="color:var(--dim)">جاري تحميل النموذج…</div>
   <div id="bar"><i></i></div>
-  <button class="pri" id="go" style="flex:none;width:220px;display:none">Start</button>
+  <button class="b pri" id="go" style="flex:none;width:220px;display:none">ابدأ</button>
 </div>
 
 <div id="stage">
@@ -57,46 +56,60 @@ input[type=range]{flex:1;accent-color:var(--acc)}
   <canvas id="ov"></canvas>
   <div class="hud">
     <div class="pill">FPS <b id="fps">0</b></div>
-    <div class="pill">Infer <b id="ms">0</b> ms</div>
+    <div class="pill"><b id="ms">0</b> ms</div>
     <div class="pill" id="ep">—</div>
-    <div class="pill" id="rec">REC off</div>
+    <div class="pill" id="recp">REC off</div>
   </div>
-  <div id="horizon"><div id="hz"></div><div id="hcross"></div></div>
-  <div id="compass"><div id="needle"></div><div id="hdg" class="pill" style="margin-top:4px">—°</div></div>
-
-  <div id="panel">
-    <div class="grab" id="grab"></div>
-    <div class="body">
-      <h3>GPS</h3>
-      <div class="grid">
-        <div class="box"><small>Latitude</small><span id="lat">—</span></div>
-        <div class="box"><small>Longitude</small><span id="lon">—</span></div>
-        <div class="box"><small>Accuracy</small><span id="acc">—</span></div>
-        <div class="box"><small>Speed</small><span id="spd">—</span></div>
-        <div class="box"><small>Heading</small><span id="gh">—</span></div>
-        <div class="box"><small>Altitude</small><span id="alt">—</span></div>
-      </div>
-      <h3>Gyroscope &amp; motion</h3>
-      <div class="grid">
-        <div class="box"><small>α yaw</small><span id="ga">—</span></div>
-        <div class="box"><small>β pitch</small><span id="gb">—</span></div>
-        <div class="box"><small>γ roll</small><span id="gg">—</span></div>
-        <div class="box"><small>Rot rate °/s</small><span id="rr">—</span></div>
-        <div class="box"><small>Accel m/s²</small><span id="am">—</span></div>
-        <div class="box"><small>Events</small><span id="ev">0</span></div>
-      </div>
-      <h3>Detections</h3>
-      <div id="dets"></div>
-      <label class="sl">Confidence <input type="range" id="conf" min="0.1" max="0.9" step="0.05" value="0.4"><b id="confv">0.40</b></label>
-      <div class="row">
-        <button id="flip">Switch camera</button>
-        <button id="recBtn" class="pri">Start log</button>
-        <button id="save">Save CSV</button>
-      </div>
-    </div>
-  </div>
+  <div id="dark">اضغط في أي مكان عشان أوصف لك اللي قدامك</div>
+  <button id="gear" aria-label="الإعدادات للأسرة">⚙</button>
 </div>
-<div id="toast"></div>
+
+<div id="sheet" role="dialog" aria-label="الإعدادات">
+  <h2>إعدادات الأسرة</h2>
+  <div style="color:var(--dim)">يضبطها أحد أفراد الأسرة مرة واحدة</div>
+
+  <h3>الحالة الآن</h3>
+  <div id="info">
+    <div>GPS<b id="iGps">—</b></div>
+    <div>Speed<b id="iSpd">—</b></div>
+    <div>Seen<b id="iSeen">—</b></div>
+    <div>Recording<b id="iRec">—</b></div>
+    <div>Alerts today<b id="iEv">0</b></div>
+    <div>Engine<b id="iEng">—</b></div>
+  </div>
+
+  <h3>الصوت</h3>
+  <div class="row"><label>اللغة<small>Language</small></label>
+    <select id="pLang" style="width:150px"><option value="ar">العربية</option><option value="en">English</option></select></div>
+  <div class="row"><label>سرعة الكلام<small id="pRateV">1.0×</small></label><input type="range" id="pRate" min="0.6" max="1.8" step="0.1" style="width:160px"></div>
+  <div class="row"><label>وصف تلقائي مستمر<small>يقول الأشياء الجديدة وهو ماشي</small></label><input type="checkbox" id="pNarrate"></div>
+
+  <h3>التسجيل للأسرة</h3>
+  <div class="row"><label>تسجيل فيديو طول اليوم<small>ملفات كل ٥ دقائق في Movies/Basira</small></label><input type="checkbox" id="pRecord"></div>
+  <div class="row"><label>تسجيل الصوت مع الفيديو</label><input type="checkbox" id="pAudio"></div>
+  <div class="row"><label>أقصى مساحة (جيجا)<small>يمسح الأقدم تلقائياً، ويحتفظ بالمقاطع المهمة</small></label><input type="number" id="pCap" min="1" max="200" style="width:90px"></div>
+  <div class="row"><label>شاشة سوداء لتوفير البطارية</label><input type="checkbox" id="pDark"></div>
+
+  <h3>الطوارئ</h3>
+  <div class="row" style="display:block"><label>اسم المستخدم</label><input type="text" id="pName" placeholder="مثال: أحمد"></div>
+  <div class="row" style="display:block"><label>رقم الأسرة للطوارئ<small>رسالة بالموقع + مكالمة عند الضغط المطوّل على رفع الصوت</small></label><input type="tel" id="pPhone" placeholder="01xxxxxxxxx" dir="ltr"></div>
+
+  <div class="btns">
+    <button class="b" id="tSpeak">تجربة الصوت</button>
+    <button class="b red" id="tSos">تجربة الطوارئ</button>
+  </div>
+
+  <h3>طريقة الاستخدام للكفيف</h3>
+  <ul id="help">
+    <li><b>لمسة على الشاشة</b> أو <b>زرار خفض الصوت</b>: يوصف كل اللي قدامه.</li>
+    <li><b>ضغط مطوّل ثانيتين على رفع الصوت</b>: رسالة استغاثة بالموقع ومكالمة للأسرة.</li>
+    <li>يحذّر تلقائياً من العربيات والموتوسيكلات والعوائق القريبة مع اهتزاز.</li>
+    <li>يثبّت الموبايل على الصدر والكاميرا لقدام.</li>
+  </ul>
+
+  <div class="btns"><button class="b pri" id="close">حفظ ورجوع</button></div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script src="ort.webgpu.min.js"></script>
 <script src="app.js"></script>

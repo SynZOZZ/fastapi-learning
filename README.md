@@ -1,41 +1,30 @@
-# YOLO Sensor Cam (Android)
+# Basira (بصيرة) — vision assistant for blind users
 
-Real-time object detection (YOLOv8n, 80 COCO classes) on the phone camera, with live GPS,
-gyroscope/orientation, accelerometer, compass, artificial horizon, harsh-motion events
-and CSV logging. Runs fully offline — model and ONNX Runtime are bundled in the APK.
+Android app: the phone camera + YOLOv8n speaks what is in front of the user (Arabic or English),
+with direction and approximate distance, warns about vehicles and close obstacles,
+records the day in 5-minute video segments for the family, and sends an SOS (SMS with location + call).
 
-## Get the APK (no Android Studio needed)
-1. Create a new GitHub repo and push this folder:
-   ```
-   git init && git add . && git commit -m "YOLO Sensor Cam"
-   git branch -M main
-   git remote add origin https://github.com/<you>/yolo-sensor-cam.git
-   git push -u origin main
-   ```
-2. Open the repo → **Actions** → "Build APK" runs automatically (~5 min).
-3. Open the finished run → download **YoloSensorCam-apk** (zip with the .apk).
-4. Copy to the phone, allow "install unknown apps", install, grant Camera + Location.
+Download the latest APK: https://github.com/SynZOZZ/fastapi-learning/releases/download/latest-apk/Basira.apk
 
-## Or build locally
-Open the folder in Android Studio (Hedgehog or newer) → let it sync → Build → Build APK(s).
-Or with Gradle 8.7+ and Android SDK 34 installed: `gradle assembleRelease`.
-APK: `app/build/outputs/apk/release/app-release.apk`.
+## For the blind user
+- Tap anywhere on the screen, or press **Volume Down**: describe everything in front.
+- **Hold Volume Up for 2 seconds**: SOS → SMS with Google Maps location to the family + phone call.
+- Automatic spoken warnings (with vibration) for cars, buses, motorcycles, bicycles within ~6 m and anything very close ahead.
+- Phone worn on the chest (chest mount / lanyard), back camera facing forward.
 
-## Structure
-- `app/src/main/java/.../MainActivity.kt` — WebView shell, permissions, CSV save bridge
-- `app/src/main/assets/www/index.html, app.js` — UI, YOLO pre/post-processing, sensors, logging
-- `app/src/main/assets/www/yolov8n.onnx` — YOLOv8n exported at 416×416 (opset 12)
-- `ort.webgpu.min.js` + `ort-wasm-simd-threaded.jsep.*` — onnxruntime-web 1.20.1 (WebGPU → WASM fallback)
+## For the family (gear button, bottom corner)
+- Language, speech speed, continuous narration on/off.
+- Recording on/off, audio on/off, storage limit (oldest segments deleted automatically).
+- Emergency name and phone number, test voice, test SOS.
+- Black screen mode saves battery (camera keeps working).
 
-## Swap in your own model
-Train with Ultralytics, then: `yolo export model=best.pt format=onnx imgsz=416 opset=12`.
-Replace `yolov8n.onnx`, edit `LABELS` (and `SZ` if you change imgsz) in `app.js`.
+## Recordings
+- Videos: `Movies/Basira/basira_YYYY-MM-DD_HH-MM-SS.mp4` (5-minute segments).
+- GPS + what was seen per second: `Download/Basira/<same name>.csv`.
+- Segments containing an alert (SOS, hard jolt/push/fall, 2+ people very close for 10 s+) are renamed `_ALERT`
+  and are never auto-deleted.
+- Tip: turn on Google Photos backup for the "Basira" folder so the family can watch from their own phones.
 
-## CSV columns
-time, event, lat, lon, acc_m, speed_kmh, gps_heading, compass, alpha, beta, gamma,
-rot_a/b/g (°/s), acc_x/y/z, acc_mag (m/s²), det_count, detections (class:count;…).
-Logged every 250 ms plus a `HARSH_MOTION` row when |accel| > 7 m/s² or rotation > 250 °/s.
-Saved to `Downloads/YoloSensorCam/`.
-
-## Debugging
-Connect phone via USB → Chrome on PC → `chrome://inspect` → inspect the WebView.
+## Build
+Push to the `yolo-apk` branch → GitHub Actions builds and publishes the APK to the `latest-apk` release.
+Signed with `app/basira.keystore` (fixed key, so new builds install as updates).
