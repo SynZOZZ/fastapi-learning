@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>YOLO Sensor Cam</title>
+<style>
+:root{--bg:#05080c;--ink:#e9f1f7;--dim:#8aa0b2;--acc:#00e08a;--warn:#ffb020;--bad:#ff4d5e;--card:rgba(8,14,20,.78)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0}
+video,#ov{position:absolute;inset:0;width:100%;height:100%}
+video{object-fit:cover}
+.hud{position:absolute;left:0;right:0;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;display:flex;gap:6px;flex-wrap:wrap;top:0}
+.pill{background:var(--card);border-radius:999px;padding:5px 10px;font-size:12px;font-variant-numeric:tabular-nums;backdrop-filter:blur(6px)}
+.pill b{color:var(--acc);font-weight:600}
+#rec.on{background:var(--bad);color:#fff}
+#panel{position:absolute;left:0;right:0;bottom:0;background:var(--card);backdrop-filter:blur(10px);border-radius:16px 16px 0 0;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);max-height:60%;overflow-y:auto;transition:transform .25s}
+#panel.min .body{display:none}
+.grab{width:40px;height:4px;border-radius:2px;background:#ffffff40;margin:0 auto 8px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.box{background:#ffffff0d;border-radius:10px;padding:7px 8px}
+.box small{display:block;color:var(--dim);font-size:11px}
+.box span{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+h3{margin:8px 0 6px;font-size:12px;color:var(--dim);font-weight:500}
+#dets{display:flex;flex-wrap:wrap;gap:5px;min-height:24px}
+.tag{background:#00e08a22;color:var(--acc);border-radius:6px;padding:3px 8px;font-size:12px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+button{flex:1 1 30%;min-height:44px;border:0;border-radius:10px;background:#ffffff14;color:var(--ink);font:600 13px system-ui;padding:0 8px}
+button:active{background:#ffffff2a}
+button.pri{background:var(--acc);color:#002414}
+button.red{background:var(--bad);color:#fff}
+label.sl{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);margin-top:8px}
+input[type=range]{flex:1;accent-color:var(--acc)}
+#horizon{position:absolute;right:10px;top:calc(env(safe-area-inset-top) + 48px);width:74px;height:74px;border-radius:50%;background:var(--card);overflow:hidden;border:2px solid #ffffff30}
+#hz{position:absolute;left:-50%;top:50%;width:200%;height:200%;background:#1a6b4a;transform-origin:50% 0}
+#hcross{position:absolute;left:50%;top:50%;width:30px;height:2px;margin-left:-15px;background:var(--warn)}
+#compass{position:absolute;right:10px;top:calc(env(safe-area-inset-top) + 130px);width:74px;text-align:center;font-size:11px}
+#needle{width:0;height:0;margin:0 auto;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:22px solid var(--bad);transition:transform .1s}
+#splash{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;z-index:9}
+#splash h1{margin:0;font-size:30px;line-height:1.05}
+#bar{width:220px;height:6px;border-radius:3px;background:#ffffff1a;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#toast{position:fixed;left:50%;bottom:45%;transform:translateX(-50%);background:#000c;padding:8px 14px;border-radius:8px;display:none;z-index:10}
+</style>
+</head>
+<body>
+<div id="splash">
+  <h1>YOLO Sensor Cam</h1>
+  <div id="msg" style="color:var(--dim)">Loading YOLOv8n model…</div>
+  <div id="bar"><i></i></div>
+  <button class="pri" id="go" style="flex:none;width:220px;display:none">Start</button>
+</div>
+
+<div id="stage">
+  <video id="vid" playsinline muted autoplay></video>
+  <canvas id="ov"></canvas>
+  <div class="hud">
+    <div class="pill">FPS <b id="fps">0</b></div>
+    <div class="pill">Infer <b id="ms">0</b> ms</div>
+    <div class="pill" id="ep">—</div>
+    <div class="pill" id="rec">REC off</div>
+  </div>
+  <div id="horizon"><div id="hz"></div><div id="hcross"></div></div>
+  <div id="compass"><div id="needle"></div><div id="hdg" class="pill" style="margin-top:4px">—°</div></div>
+
+  <div id="panel">
+    <div class="grab" id="grab"></div>
+    <div class="body">
+      <h3>GPS</h3>
+      <div class="grid">
+        <div class="box"><small>Latitude</small><span id="lat">—</span></div>
+        <div class="box"><small>Longitude</small><span id="lon">—</span></div>
+        <div class="box"><small>Accuracy</small><span id="acc">—</span></div>
+        <div class="box"><small>Speed</small><span id="spd">—</span></div>
+        <div class="box"><small>Heading</small><span id="gh">—</span></div>
+        <div class="box"><small>Altitude</small><span id="alt">—</span></div>
+      </div>
+      <h3>Gyroscope &amp; motion</h3>
+      <div class="grid">
+        <div class="box"><small>α yaw</small><span id="ga">—</span></div>
+        <div class="box"><small>β pitch</small><span id="gb">—</span></div>
+        <div class="box"><small>γ roll</small><span id="gg">—</span></div>
+        <div class="box"><small>Rot rate °/s</small><span id="rr">—</span></div>
+        <div class="box"><small>Accel m/s²</small><span id="am">—</span></div>
+        <div class="box"><small>Events</small><span id="ev">0</span></div>
+      </div>
+      <h3>Detections</h3>
+      <div id="dets"></div>
+      <label class="sl">Confidence <input type="range" id="conf" min="0.1" max="0.9" step="0.05" value="0.4"><b id="confv">0.40</b></label>
+      <div class="row">
+        <button id="flip">Switch camera</button>
+        <button id="recBtn" class="pri">Start log</button>
+        <button id="save">Save CSV</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="ort.webgpu.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
