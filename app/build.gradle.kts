@@ -11,8 +11,10 @@ android {
         applicationId = "com.yahia.yolosensor"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "3.0-m52"
+        // Galaxy M52 (and all modern phones) are 64-bit ARM: ship only that native library
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     signingConfigs {
@@ -38,10 +40,17 @@ android {
     kotlinOptions { jvmTarget = "17" }
 
     // Keep the model and wasm uncompressed so they load fast from assets
-    androidResources { noCompress += listOf("onnx", "wasm") }
+    androidResources { noCompress += listOf("onnx") }
 }
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    val camerax = "1.3.4"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("androidx.camera:camera-video:$camerax")
 }

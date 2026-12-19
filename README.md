@@ -25,6 +25,12 @@ Download the latest APK: https://github.com/SynZOZZ/fastapi-learning/releases/do
   and are never auto-deleted.
 - Tip: turn on Google Photos backup for the "Basira" folder so the family can watch from their own phones.
 
+## Performance (v3, tuned for Galaxy M52 / Snapdragon 778G)
+- Camera + YOLO run natively: CameraX 640×480 analysis + ONNX Runtime Android (XNNPACK, 4 big cores).
+- Recording uses CameraX + the hardware H.264 encoder (480p MP4 with audio), not JavaScript.
+- Screen capped at 60 Hz, preview hidden in black-screen mode, detection slows down automatically when the phone gets hot.
+- arm64-v8a only.
+
 ## Build
 Push to the `yolo-apk` branch → GitHub Actions builds and publishes the APK to the `latest-apk` release.
 Signed with `app/basira.keystore` (fixed key, so new builds install as updates).

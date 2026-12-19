@@ -9,6 +9,9 @@ const H = {person:1.7,bicycle:1.1,car:1.5,motorcycle:1.2,bus:3.2,train:3.8,truck
 const VEH = new Set(['car','bus','truck','motorcycle','bicycle','train']);
 const $ = id => document.getElementById(id);
 const A = window.Android || null;
+const NATIVE = !!(A && A.isNative && A.isNative());   // Android app: camera + YOLO run natively
+const ORT_BASE = window.ORT_BASE || 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+if(NATIVE) document.documentElement.classList.add('native');
 const vid = $('vid'), ov = $('ov'), octx = ov.getContext('2d');
 const pre = document.createElement('canvas'); pre.width = pre.height = SZ;
 const pctx = pre.getContext('2d', { willReadFrequently: true });
@@ -52,8 +55,10 @@ async function fetchProgress(url){
     $('bar').firstElementChild.style.width = Math.min(100, got/total*100)+'%'; }
   const buf = new Uint8Array(got); let o = 0; for(const p of parts){ buf.set(p,o); o += p.length; } return buf;
 }
+const loadScript = src => new Promise((ok, no) => { const e=document.createElement('script'); e.src=src; e.onload=ok; e.onerror=no; document.head.appendChild(e); });
 async function loadModel(){
-  ort.env.wasm.wasmPaths = new URL('./', location.href).href;
+  await loadScript(ORT_BASE + 'ort.webgpu.min.js');
+  ort.env.wasm.wasmPaths = ORT_BASE;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency||2) : 1;
   const model = await fetchProgress('yolov8n.onnx');
   $('msg').textContent = 'تجهيز المحرك…';
@@ -122,8 +127,16 @@ async function detect(){
   }catch(e){ console.error(e); }
   busy = false;
 }
+window.nativeDets = (arr, vw, vh, ms) => {
+  dets = arr.map(a=>({x:a[0],y:a[1],w:a[2],h:a[3],s:a[4],c:a[5]})); dets.vw=vw; dets.vh=vh;
+  objs = enrich(dets, vw, vh); frames++; $('ms').textContent = ms;
+};
+let heat = 0;
+window.nativeThermal = s => { heat = s; $('iEng').textContent = engine + (s>=2 ? ' · hot, slowed' : ''); };
+let engine = '—', lastDraw = 0;
 function draw(){
   if(P.dark) return;
+  const n = performance.now(); if(n - lastDraw < 66) return; lastDraw = n;   // ~15 fps overlay is enough
   const cw=ov.clientWidth, ch=ov.clientHeight, dpr=devicePixelRatio||1;
   if(ov.width!==cw*dpr||ov.height!==ch*dpr){ ov.width=cw*dpr; ov.height=ch*dpr; }
   octx.setTransform(dpr,0,0,dpr,0,0); octx.clearRect(0,0,cw,ch); if(!dets.vw) return;
@@ -133,7 +146,7 @@ function draw(){
     octx.strokeStyle=col; octx.strokeRect(x,y,o.w*s,o.h*s); const tw=octx.measureText(txt).width+10;
     octx.fillStyle=col; octx.fillRect(x,Math.max(0,y-21),tw,21); octx.fillStyle='#000'; octx.fillText(txt,x+5,Math.max(0,y-21)+3); }
 }
-function loop(){ detect(); draw();
+function loop(){ if(!NATIVE) detect(); draw();
   const now=performance.now(); if(now-fpsT>1000){ $('fps').textContent=(frames*1000/(now-fpsT)).toFixed(1); frames=0; fpsT=now; }
   requestAnimationFrame(loop); }
 
@@ -170,7 +183,7 @@ function guide(){
   speak(fresh.map(phrase).join('. '));
   for(const o of fresh) said.set(o.key, {t:now, dist:o.dist});
 }
-setInterval(()=>{ if(session) guide(); }, 1200);
+setInterval(()=>{ if(session || NATIVE) guide(); }, 1200);
 
 // ---------- GPS ----------
 const S = { lat:null, lon:null, acc:null, spd:null };
@@ -206,38 +219,22 @@ setInterval(()=>{                                          // several people ver
 
 // ---------- recording (5-minute segments for the family) ----------
 const SEG_MS = 5*60*1000;
-let recorder=null, recId=-1, recOn=false, segTimer=null, queue=Promise.resolve(), protect=false, track=[];
+let recOn=false, segTimer=null, protect=false, track=[];
 const stamp = () => { const d=new Date(), z=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`; };
 function row(ev=''){
   const seen = [...new Set(objs.slice(0,5).map(o=>o.name))].join(';');
   return [new Date().toISOString(), ev, S.lat??'', S.lon??'', S.spd==null?'':S.spd.toFixed(1), objs.filter(o=>o.name==='person').length, `"${seen}"`].join(',');
 }
 setInterval(()=>{ if(recOn) track.push(row()); $('iSeen').textContent = objs.slice(0,3).map(o=>o.name).join(', ') || '—'; }, 1000);
-const b64 = blob => new Promise(res=>{ const fr=new FileReader(); fr.onload=()=>res(String(fr.result).split(',')[1]||''); fr.readAsDataURL(blob); });
-function pickMime(){
-  for(const m of ['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm'])
-    if(MediaRecorder.isTypeSupported(m)) return m;
-  return '';
-}
-function startSegment(){
-  const mime = pickMime(), ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
-  recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 900000, audioBitsPerSecond: 48000 });
-  const name = `basira_${stamp()}`;
-  recId = A.recStart(name + '.' + ext, mime.split(';')[0]);
-  const id = recId; protect = false; track = [];
-  recorder.ondataavailable = e => { if(e.data && e.data.size){ const blob=e.data; queue = queue.then(()=>b64(blob)).then(s=>A.recAppend(id, s)); } };
-  recorder.onstop = () => {
-    const p = protect, csv = 'time,event,lat,lon,speed_kmh,people,seen\n' + track.join('\n');
-    queue = queue.then(()=>A.recFinish(id, p, name + '.csv', csv, P.capGB));
-    if(recOn) startSegment();
-  };
-  recorder.start(2000);
-  clearTimeout(segTimer); segTimer = setTimeout(()=>{ if(recorder.state==='recording') recorder.stop(); }, SEG_MS);
+function csvNow(){ return 'time,event,lat,lon,speed_kmh,people,seen\n' + track.join('\n'); }
+let videoOk = false;
+function cut(cont){                                    // close the current 5-minute file (native, hardware H.264)
+  A.recCut(protect, csvNow(), cont); protect = false; track = [];
 }
 function setRecording(on){
-  if(!A || !A.recStart || !window.MediaRecorder){ $('recp').textContent='REC n/a'; $('iRec').textContent='Not available'; return; }
-  if(on && !recOn){ recOn = true; startSegment(); }
-  if(!on && recOn){ recOn = false; clearTimeout(segTimer); recorder && recorder.state==='recording' && recorder.stop(); }
+  if(!NATIVE || !videoOk){ $('recp').textContent='REC n/a'; $('iRec').textContent='Not available'; return; }
+  if(on){ A.recStart(!!P.audio, +P.capGB || 8); if(!recOn){ recOn = true; protect=false; track=[]; clearInterval(segTimer); segTimer = setInterval(()=>cut(true), SEG_MS); } }
+  else if(recOn){ recOn = false; clearInterval(segTimer); cut(false); }
   $('recp').textContent = recOn ? 'REC ●' : 'REC off'; $('recp').classList.toggle('on', recOn);
   $('iRec').textContent = recOn ? 'On → Movies/Basira' : 'Off';
 }
@@ -249,9 +246,9 @@ function readSheet(){ for(const [id,k] of Object.entries(ui)){ const e=$(id); P[
 function applyDark(){ $('dark').style.display = P.dark ? 'flex' : 'none'; if(P.dark) octx.clearRect(0,0,ov.width,ov.height); A && A.setDim && A.setDim(!!P.dark); }
 $('pRate').oninput = e => $('pRateV').textContent = (+e.target.value).toFixed(1)+'×';
 $('gear').onclick = e => { e.stopPropagation(); fillSheet(); $('sheet').style.display='block'; A && A.setDim && A.setDim(false); };
-$('close').onclick = async () => {
-  const hadAudio = P.audio, hadRec = P.record; readSheet(); saveP(); $('sheet').style.display='none'; applyDark();
-  if(hadAudio !== P.audio || hadRec !== P.record){ setRecording(false); await startCamera(); }
+$('close').onclick = () => {
+  const hadAudio = P.audio; readSheet(); saveP(); $('sheet').style.display='none'; applyDark();
+  if(recOn && hadAudio !== P.audio) cut(true);       // next file uses the new audio setting
   setRecording(P.record); toast(P.lang==='en'?'Saved':'تم الحفظ');
 };
 $('tSpeak').onclick = () => { readSheet(); speak(t().test, true); };
@@ -259,15 +256,24 @@ $('tSos').onclick = () => { readSheet(); saveP(); A && A.sos ? A.sos() : toast('
 $('stage').addEventListener('click', e => { if(e.target.id!=='gear') describeNow(); });
 
 // ---------- start ----------
-async function start(){
-  $('go').style.display='none'; $('msg').textContent='تشغيل الكاميرا…';
-  try{ await startCamera(); }catch(e){ $('msg').textContent='Camera error: '+e.message; $('go').style.display='block'; return; }
+function ready(){
   startGPS(); $('splash').style.display='none'; applyDark();
   setRecording(P.record);
   speak(t().ready + (recOn ? t().recOn : ''), true);
   requestAnimationFrame(loop);
 }
+window.nativeReady = (eng, vOk) => {                   // Android: model + camera are up
+  engine = eng; videoOk = vOk; $('ep').textContent = eng; $('iEng').textContent = eng;
+  if(eng === 'error'){ $('msg').textContent = 'Model failed to load'; return; }
+  ready();
+};
+async function start(){
+  $('go').style.display='none'; $('msg').textContent='تشغيل الكاميرا…';
+  try{ await startCamera(); }catch(e){ $('msg').textContent='Camera error: '+e.message; $('go').style.display='block'; return; }
+  ready();
+}
 $('go').onclick = start;
-loadModel().then(()=>{ $('msg').textContent='جاهز'; if(A) start(); else $('go').style.display='block'; })
+if(NATIVE){ $('msg').textContent='تجهيز الكاميرا والذكاء الاصطناعي…'; $('bar').firstElementChild.style.width='60%'; A.startCamera(); }
+else loadModel().then(()=>{ $('msg').textContent='جاهز'; $('go').style.display='block'; })
   .catch(e=>{ $('msg').textContent='Error: '+e.message; console.error(e); });
 }
