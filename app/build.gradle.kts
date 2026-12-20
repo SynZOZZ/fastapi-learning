@@ -11,8 +11,8 @@ android {
         applicationId = "com.yahia.yolosensor"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "3.0-m52"
+        versionCode = 4
+        versionName = "4.0-yolo11"
         // Galaxy M52 (and all modern phones) are 64-bit ARM: ship only that native library
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -47,10 +47,11 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
-    val camerax = "1.3.4"
+    val camerax = "1.4.0"
     implementation("androidx.camera:camera-core:$camerax")
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("androidx.camera:camera-video:$camerax")
+    implementation("androidx.camera:camera-effects:$camerax")
 }

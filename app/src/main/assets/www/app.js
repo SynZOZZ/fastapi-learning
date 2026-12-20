@@ -1,5 +1,5 @@
 // Basira — vision assistant for blind users
-// YOLOv8n (ONNX Runtime Web) + spoken guidance + day-long recording for family + SOS
+// YOLO11n (native ONNX Runtime on Android) + friendly Arabic guidance + day-long recording for family + SOS
 {
 const SZ = 416, IOU = 0.45, CONF = 0.45;
 const EN = ['person','bicycle','car','motorcycle','airplane','bus','train','truck','boat','traffic light','fire hydrant','stop sign','parking meter','bench','bird','cat','dog','horse','sheep','cow','elephant','bear','zebra','giraffe','backpack','umbrella','handbag','tie','suitcase','frisbee','skis','snowboard','sports ball','kite','baseball bat','baseball glove','skateboard','surfboard','tennis racket','bottle','wine glass','cup','fork','knife','spoon','bowl','banana','apple','sandwich','orange','broccoli','carrot','hot dog','pizza','donut','cake','chair','couch','potted plant','bed','dining table','toilet','tv','laptop','mouse','remote','keyboard','cell phone','microwave','oven','toaster','sink','refrigerator','book','clock','vase','scissors','teddy bear','hair drier','toothbrush'];
@@ -18,24 +18,32 @@ const pctx = pre.getContext('2d', { willReadFrequently: true });
 const input = new Float32Array(3*SZ*SZ);
 
 // ---------- prefs (stored natively so the SOS service can read them) ----------
-const DEF = { lang:'ar', rate:1.0, narrate:true, record:true, audio:true, capGB:8, dark:true, name:'', phone:'' };
+const DEF = { v:4, lang:'ar', rate:1.0, narrate:true, beeps:true, record:true, audio:true, capGB:8, dark:true, name:'', phone:'' };
 let P = { ...DEF };
 try{ Object.assign(P, JSON.parse((A && A.getPrefs ? A.getPrefs() : localStorage.getItem('basira')) || '{}')); }catch(e){}
+if((P.v||0) < 4){ P.v = 4; P.lang = 'ar'; P.beeps = true; saveP(); }   // v4: Arabic voice by default
 function saveP(){ const s = JSON.stringify(P); try{ A && A.setPrefs ? A.setPrefs(s) : localStorage.setItem('basira', s); }catch(e){} }
 
+const STEPS_AR = ['','خطوة واحدة','خطوتين','تلات خطوات','أربع خطوات','خمس خطوات','ست خطوات','سبع خطوات','تمن خطوات','تسع خطوات','عشر خطوات'];
 const T = {
-  ar:{ left:'على شمالك', ahead:'قدامك', right:'على يمينك', close:'قريب جداً', m:n=>`حوالي ${n} متر`,
-       warn:'انتبه، ', none:'مفيش حاجة واضحة قدامك', more:n=>`وفيه ${n} حاجات تانية`, people:n=>`فيه ${n} أشخاص حواليك`,
-       ready:'بصيرة جاهزة. المس الشاشة أو اضغط خفض الصوت عشان أوصف لك اللي قدامك.', recOn:' التسجيل شغال.',
-       help:'لو محتاج مساعدة، اضغط مطوّل على زرار رفع الصوت.', test:'ده اختبار الصوت. أنا شغالة كويس.' },
-  en:{ left:'on your left', ahead:'ahead', right:'on your right', close:'very close', m:n=>`about ${n} meters`,
-       warn:'Careful, ', none:'Nothing clear ahead', more:n=>`and ${n} more things`, people:n=>`${n} people around you`,
-       ready:'Basira is ready. Tap the screen or press volume down to hear what is in front of you.', recOn:' Recording is on.',
-       help:'If you need help, hold the volume up button.', test:'This is a voice test. I am working.' }
+  ar:{ pos:['على شمالك','قدامك','على يمينك'], there:'فيه ', comma:'، ', and:'، و', none:'مفيش حاجة قدامك دلوقتي، الطريق فاضي',
+       far:d=>{ const n=Math.max(1,Math.round(d/0.7)); return n<=10 ? 'على بعد '+STEPS_AR[n] : `على بعد حوالي ${Math.round(d)} متر`; },
+       more:n=>`وفيه ${n} حاجات تانية حواليك`, people:n=>`فيه ${n} أشخاص حواليك`,
+       ready:'أهلاً بيك، أنا بصيرة ومعاك. هنبهك لو فيه حاجة قريبة منك. ولو عايز تعرف إيه اللي قدامك، المس الشاشة.', recOn:' والتسجيل شغال عشان أسرتك تطمن عليك.',
+       help:'إنت كويس؟ لو محتاج مساعدة، دوس مطوّل على زرار رفع الصوت وهكلم أسرتك.', test:'أهلاً، ده صوتي. لو سامعني كويس يبقى كله تمام.',
+       noVoice:'مفيش صوت عربي على الموبايل. حمّله من إعدادات تحويل النص إلى كلام.' },
+  en:{ pos:['on your left','in front of you','on your right'], there:'a ', comma:', ', and:', and ', none:'Nothing in front of you right now, the way is clear',
+       far:d=>{ const n=Math.max(1,Math.round(d/0.7)); return n===1 ? 'one step away' : n<=10 ? `${n} steps away` : `about ${Math.round(d)} meters away`; },
+       more:n=>`and ${n} more things around you`, people:n=>`${n} people around you`,
+       ready:"Hi, I'm Basira and I'm with you. I'll let you know if something gets close. Tap the screen any time to hear what's in front of you.", recOn:' Recording is on so your family can check in.',
+       help:'Are you okay? If you need help, hold the volume up button and I will call your family.', test:'Hi, this is my voice. If you can hear me clearly, all is good.',
+       noVoice:'No Arabic voice found.' }
 };
 const t = () => T[P.lang] || T.ar;
 const nm = c => (P.lang==='en' ? EN : AR)[c];
+const pos3 = o => o.pos==='left'?0:o.pos==='right'?2:1;
 
+window.toast = s => toast(s);
 function toast(s){ const e=$('toast'); e.textContent=s; e.style.display='block'; clearTimeout(toast.h); toast.h=setTimeout(()=>e.style.display='none',2600); }
 function speak(text, urgent=false){
   if(A && A.speak){ A.speak(text, P.lang, P.rate, urgent); return; }
@@ -60,7 +68,7 @@ async function loadModel(){
   await loadScript(ORT_BASE + 'ort.webgpu.min.js');
   ort.env.wasm.wasmPaths = ORT_BASE;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency||2) : 1;
-  const model = await fetchProgress('yolov8n.onnx');
+  const model = await fetchProgress('yolo11n.onnx');
   $('msg').textContent = 'تجهيز المحرك…';
   const wasm = await ort.InferenceSession.create(model, { executionProviders:['wasm'], graphOptimizationLevel:'all' });
   session = wasm; let label = `CPU ×${ort.env.wasm.numThreads}`;
@@ -127,9 +135,12 @@ async function detect(){
   }catch(e){ console.error(e); }
   busy = false;
 }
-window.nativeDets = (arr, vw, vh, ms) => {
-  dets = arr.map(a=>({x:a[0],y:a[1],w:a[2],h:a[3],s:a[4],c:a[5]})); dets.vw=vw; dets.vh=vh;
-  objs = enrich(dets, vw, vh); frames++; $('ms').textContent = ms;
+// native: [x,y,w,h,cls,trackId,dist,pos(0 left,1 ahead,2 right),level]
+let nativeQuiet = 0;
+window.nativeDets = (arr, vw, vh, ms, alert) => {
+  dets = arr.map(a=>({x:a[0],y:a[1],w:a[2],h:a[3],c:a[4],id:a[5],dist:a[6],pos:['left','ahead','right'][a[7]],level:a[8],name:EN[a[4]]}));
+  dets.vw=vw; dets.vh=vh; objs = dets.map(d=>({...d, key:d.name+'|'+d.pos})); frames++; $('ms').textContent = ms;
+  if(alert) nativeQuiet = Date.now() + 3500;
 };
 let heat = 0;
 window.nativeThermal = s => { heat = s; $('iEng').textContent = engine + (s>=2 ? ' · hot, slowed' : ''); };
@@ -142,7 +153,7 @@ function draw(){
   octx.setTransform(dpr,0,0,dpr,0,0); octx.clearRect(0,0,cw,ch); if(!dets.vw) return;
   const s=Math.max(cw/dets.vw,ch/dets.vh), ox=(cw-dets.vw*s)/2, oy=(ch-dets.vh*s)/2;
   octx.lineWidth=3; octx.font='600 14px system-ui'; octx.textBaseline='top';
-  for(const o of objs){ const x=ox+o.x*s,y=oy+o.y*s,txt=`${nm(o.c)} ${o.dist.toFixed(1)}m`, col=VEH.has(o.name)?'#ff4d5e':'#ffd400';
+  for(const o of objs){ const x=ox+o.x*s,y=oy+o.y*s,txt=`${nm(o.c)} ${o.dist.toFixed(1)}m`, col=(o.level===2||(!NATIVE&&VEH.has(o.name)))?'#ff4d5e':'#ffd400';
     octx.strokeStyle=col; octx.strokeRect(x,y,o.w*s,o.h*s); const tw=octx.measureText(txt).width+10;
     octx.fillStyle=col; octx.fillRect(x,Math.max(0,y-21),tw,21); octx.fillStyle='#000'; octx.fillText(txt,x+5,Math.max(0,y-21)+3); }
 }
@@ -150,40 +161,45 @@ function loop(){ if(!NATIVE) detect(); draw();
   const now=performance.now(); if(now-fpsT>1000){ $('fps').textContent=(frames*1000/(now-fpsT)).toFixed(1); frames=0; fpsT=now; }
   requestAnimationFrame(loop); }
 
-// ---------- speech guidance ----------
-const said = new Map();       // key -> {t, dist}
-let lastWarn = new Map();
-function distText(d){ return d < 1 ? t().close : t().m(d < 3 ? d.toFixed(1) : Math.round(d)); }
-function phrase(o){ return `${nm(o.c)} ${t()[o.pos]}${P.lang==="en"?",":"،"} ${distText(o.dist)}`; }
+// ---------- speech guidance (calm: each thing is mentioned once) ----------
+// Close objects and collisions are handled natively (beeps, vibration, one short sentence).
+// Here we only narrate useful new things, once per object, never on top of other speech.
+const IMPORTANT = new Set(['person','car','bus','truck','motorcycle','bicycle','train','traffic light','stop sign','bench','chair','couch','dining table','bed','toilet','dog','cat','potted plant','fire hydrant','suitcase','refrigerator','sink','tv']);
+const toldId = new Set(), toldCls = new Map();
+let lastTalk = 0;
+function phrase(o){ const T_=t(); return T_.there + nm(o.c) + ' ' + T_.pos[pos3(o)] + T_.comma + T_.far(o.dist); }
 function describeNow(){
   vibrate(30);
   if(!objs.length){ speak(t().none, true); return; }
-  const top = objs.slice(0,4).map(phrase), people = objs.filter(o=>o.name==='person').length;
-  let s = top.join('. ');
-  if(objs.length > 4) s += '. ' + t().more(objs.length-4);
+  const top = objs.slice(0,3).map(phrase), people = objs.filter(o=>o.name==='person').length;
+  let s = top.join(t().and);
+  if(objs.length > 3) s += '. ' + t().more(objs.length-3);
   if(people > 2) s = t().people(people) + '. ' + s;
-  speak(s, true); for(const o of objs) said.set(o.key, {t:Date.now(), dist:o.dist});
+  speak(s, true); lastTalk = Date.now();
+  for(const o of objs){ if(o.id) toldId.add(o.id); toldCls.set(o.name, Date.now()); }
 }
 window.describeNow = describeNow;
+let lastWarn = new Map();
 function guide(){
   const now = Date.now();
-  // 1) hazards: vehicles within 6 m, or anything very close straight ahead
-  for(const o of objs){
-    const hazard = (VEH.has(o.name) && o.dist < 6) || (o.pos==='ahead' && o.dist < 1.2);
-    if(!hazard) continue;
-    if(now - (lastWarn.get(o.key)||0) < 4000) continue;
-    lastWarn.set(o.key, now); said.set(o.key, {t:now, dist:o.dist});
-    speak(t().warn + phrase(o), true); vibrate(VEH.has(o.name) ? [250,100,250,100,250] : [200,100,200]);
-    return;
+  if(!NATIVE){                                   // browser fallback: simple hazard warning
+    for(const o of objs){
+      const hazard = (VEH.has(o.name) && o.dist < 5) || (o.pos==='ahead' && o.dist < 1.0);
+      if(!hazard || now - (lastWarn.get(o.key)||0) < 6000) continue;
+      lastWarn.set(o.key, now); speak((P.lang==='en'?'Careful, ':'حاسب، ') + phrase(o), true); vibrate([200,100,200]); return;
+    }
   }
-  if(!P.narrate || speaking()) return;
-  // 2) narration: new things, or things that got much closer
-  const fresh = objs.filter(o=>{ const s=said.get(o.key); return !s || now-s.t > 15000 || o.dist < s.dist*0.6; }).slice(0,2);
+  if(!P.narrate || speaking() || now < nativeQuiet || (A && A.quiet && A.quiet())) return;
+  if(now - lastTalk < 5000) return;              // leave breathing room between sentences
+  const fresh = objs.filter(o => o.dist < 6 && (IMPORTANT.has(o.name) || o.dist < 2.5) && !o.level
+    && !(o.id && toldId.has(o.id)) && now - (toldCls.get(o.name)||0) > 25000);
   if(!fresh.length) return;
-  speak(fresh.map(phrase).join('. '));
-  for(const o of fresh) said.set(o.key, {t:now, dist:o.dist});
+  const pick = fresh.slice(0, 2);
+  speak(pick.map(phrase).join(t().and)); lastTalk = now;
+  for(const o of pick){ if(o.id) toldId.add(o.id); toldCls.set(o.name, now); }
+  if(toldId.size > 500) toldId.clear();
 }
-setInterval(()=>{ if(session || NATIVE) guide(); }, 1200);
+setInterval(()=>{ if(session || NATIVE) guide(); }, 700);
 
 // ---------- GPS ----------
 const S = { lat:null, lon:null, acc:null, spd:null };
@@ -208,7 +224,7 @@ addEventListener('devicemotion', e=>{
   if(!a || a.x==null) return;
   const amag=Math.hypot(a.x,a.y,a.z), rot=Math.hypot(r.alpha||0,r.beta||0,r.gamma||0), now=Date.now();
   if((amag>12 || rot>300) && now-lastMotion>10000){       // jolt / push / fall
-    lastMotion=now; logEvent('HARSH_MOTION'); vibrate(400); speak(t().help, true);
+    lastMotion=now; logEvent('HARSH_MOTION'); vibrate(300); speak(t().help, true);
   }
 });
 setInterval(()=>{                                          // several people very close for a while
@@ -236,11 +252,11 @@ function setRecording(on){
   if(on){ A.recStart(!!P.audio, +P.capGB || 8); if(!recOn){ recOn = true; protect=false; track=[]; clearInterval(segTimer); segTimer = setInterval(()=>cut(true), SEG_MS); } }
   else if(recOn){ recOn = false; clearInterval(segTimer); cut(false); }
   $('recp').textContent = recOn ? 'REC ●' : 'REC off'; $('recp').classList.toggle('on', recOn);
-  $('iRec').textContent = recOn ? 'On → Movies/Basira' : 'Off';
+  $('iRec').textContent = recOn ? ('On → Movies/Basira' + (window.labelsInVideo ? ' · labels' : '')) : 'Off';
 }
 
 // ---------- settings ----------
-const ui = { pLang:'lang', pRate:'rate', pNarrate:'narrate', pRecord:'record', pAudio:'audio', pCap:'capGB', pDark:'dark', pName:'name', pPhone:'phone' };
+const ui = { pLang:'lang', pRate:'rate', pNarrate:'narrate', pBeeps:'beeps', pRecord:'record', pAudio:'audio', pCap:'capGB', pDark:'dark', pName:'name', pPhone:'phone' };
 function fillSheet(){ for(const [id,k] of Object.entries(ui)){ const e=$(id); e.type==='checkbox' ? e.checked=!!P[k] : e.value=P[k]; } $('pRateV').textContent=(+P.rate).toFixed(1)+'×'; }
 function readSheet(){ for(const [id,k] of Object.entries(ui)){ const e=$(id); P[k] = e.type==='checkbox' ? e.checked : (e.type==='range'||e.type==='number') ? +e.value : e.value.trim(); } }
 function applyDark(){ $('dark').style.display = P.dark ? 'flex' : 'none'; if(P.dark) octx.clearRect(0,0,ov.width,ov.height); A && A.setDim && A.setDim(!!P.dark); }
@@ -259,11 +275,12 @@ $('stage').addEventListener('click', e => { if(e.target.id!=='gear') describeNow
 function ready(){
   startGPS(); $('splash').style.display='none'; applyDark();
   setRecording(P.record);
-  speak(t().ready + (recOn ? t().recOn : ''), true);
+  setTimeout(()=>{ speak(t().ready + (recOn ? t().recOn : ''), true); lastTalk = Date.now();
+    if(P.lang!=='en' && A && A.arabicVoice && !A.arabicVoice()) toast(t().noVoice); }, 600);
   requestAnimationFrame(loop);
 }
-window.nativeReady = (eng, vOk) => {                   // Android: model + camera are up
-  engine = eng; videoOk = vOk; $('ep').textContent = eng; $('iEng').textContent = eng;
+window.nativeReady = (eng, vOk, ovOk) => {             // Android: model + camera are up
+  engine = eng; videoOk = vOk; window.labelsInVideo = !!ovOk; $('ep').textContent = eng; $('iEng').textContent = eng;
   if(eng === 'error'){ $('msg').textContent = 'Model failed to load'; return; }
   ready();
 };

@@ -10,6 +10,17 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.speech.tts.Voice
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -33,10 +44,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.effects.OverlayEffect
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -64,8 +78,9 @@ import java.util.concurrent.Executors
 
 /**
  * Basira — vision assistant for blind users (optimised for Galaxy M52 / Snapdragon 778G).
- * Native: CameraX preview + analysis + hardware H.264 recording, ONNX Runtime (XNNPACK) YOLO,
- * TTS, GPS, SOS, volume keys, thermal throttling. UI + guidance logic live in the WebView.
+ * Native: CameraX preview + analysis + hardware H.264 recording with yellow object labels burned in,
+ * ONNX Runtime (XNNPACK) YOLO11n, object tracking, collision alerts (beeps, vibration, short speech),
+ * Arabic TTS, GPS, SOS, volume keys, thermal throttling. UI + narration live in the WebView.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -98,7 +113,9 @@ class MainActivity : AppCompatActivity() {
         // M52 has a 120 Hz panel: 60 Hz is plenty here and saves battery
         window.attributes = window.attributes.apply { preferredRefreshRate = 60f }
 
-        tts = TextToSpeech(this) { status -> ttsReady = status == TextToSpeech.SUCCESS }
+        loadPrefs()
+        initTts(if (hasPkg(GOOGLE_TTS)) GOOGLE_TTS else null)
+        startBeeper()
 
         previewView = PreviewView(this).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -147,6 +164,9 @@ class MainActivity : AppCompatActivity() {
         lm.removeUpdates(locListener)
         recording?.stop()
         analysisExec.shutdown()
+        beeping = false
+        overlay?.close(); overlayThread.quitSafely()
+        try { tone?.release() } catch (_: Exception) {}
         tts?.shutdown()
         web.destroy()
         super.onDestroy()
@@ -158,7 +178,7 @@ class MainActivity : AppCompatActivity() {
     private var videoCapture: VideoCapture<Recorder>? = null
     private var videoOk = false
     private var cameraStarted = false
-    @Volatile private var minIntervalMs = 70L      // ~14 detections/s max
+    @Volatile private var minIntervalMs = 50L      // up to ~20 detections/s; frames in between are dropped, never queued
     @Volatile private var lastRun = 0L
     private val rotM = Matrix()
 
@@ -172,6 +192,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var overlay: OverlayEffect? = null
+    private val overlayThread = HandlerThread("overlay").apply { start() }
+    private var overlayOk = false
+
     private fun bindCamera(engine: String) {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -181,7 +205,7 @@ class MainActivity : AppCompatActivity() {
                 .setResolutionSelector(ResolutionSelector.Builder()
                     .setResolutionStrategy(ResolutionStrategy(Size(640, 480),
                         ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)   // never queue old frames
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build()
             analysis.setAnalyzer(analysisExec) { img -> analyze(img) }
@@ -189,18 +213,88 @@ class MainActivity : AppCompatActivity() {
                 .setQualitySelector(QualitySelector.from(Quality.SD, FallbackStrategy.higherQualityOrLowerThan(Quality.SD)))
                 .build()
             val vc = VideoCapture.withOutput(recorder)
-            provider.unbindAll()
-            videoOk = try {
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis, vc)
-                videoCapture = vc; true
-            } catch (e: Exception) {
+
+            fun bind(video: Boolean, effect: Boolean): Boolean = try {
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                false
+                val g = UseCaseGroup.Builder().addUseCase(preview).addUseCase(analysis)
+                if (video) g.addUseCase(vc)
+                if (effect) g.addEffect(makeOverlay())
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, g.build())
+                true
+            } catch (e: Exception) { false }
+
+            // best first: video with labels burned in → plain video → no video
+            when {
+                bind(video = true, effect = true) -> { videoOk = true; overlayOk = true }
+                bind(video = true, effect = false) -> { videoOk = true; overlayOk = false }
+                else -> { bind(video = false, effect = false); videoOk = false; overlayOk = false }
             }
-            js("window.nativeReady&&window.nativeReady('$engine',$videoOk)")
+            if (videoOk) videoCapture = vc
+            js("window.nativeReady&&window.nativeReady('$engine',$videoOk,$overlayOk)")
         }, ContextCompat.getMainExecutor(this))
     }
+
+    // ---------- yellow labels drawn into the recorded video ----------
+    private class OvItem(val r: RectF, val label: String, val level: Int)
+    private class OvData(val items: List<OvItem>, val u2s: Matrix, val at: Long)
+    @Volatile private var ovData: OvData? = null
+    private val boxP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val bgP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; typeface = Typeface.DEFAULT_BOLD }
+    private val stampP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD }
+    private val stampFmt = SimpleDateFormat("yyyy-MM-dd  HH:mm:ss", Locale.US)
+    private val YELLOW = Color.rgb(255, 212, 0)
+    private val RED = Color.rgb(255, 77, 94)
+
+    private fun makeOverlay(): OverlayEffect {
+        overlay?.close()
+        val fx = OverlayEffect(CameraEffect.VIDEO_CAPTURE, 0, Handler(overlayThread.looper)) { }
+        fx.setOnDrawListener { frame ->
+            val c = frame.overlayCanvas
+            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            val bw = frame.size.width.toFloat(); val bh = frame.size.height.toFloat()
+            val rot = frame.rotationDegrees.toFloat()
+            val s = maxOf(bw, bh) / 640f
+            val d = ovData
+            if (d != null && SystemClock.elapsedRealtime() - d.at < 800) {
+                val mm = Matrix(d.u2s); mm.postConcat(frame.sensorToBufferTransform)
+                boxP.strokeWidth = 3f * s; txtP.textSize = 15f * s
+                val th = 22f * s
+                for (it in d.items) {
+                    val col = if (it.level == 2) RED else YELLOW
+                    val r = RectF(it.r); mm.mapRect(r)
+                    boxP.color = col; c.drawRect(r, boxP)
+                    val pt = floatArrayOf(it.r.left, it.r.top); mm.mapPoints(pt)
+                    // draw the label upright as it will be seen in the video player
+                    c.save(); c.rotate(-rot, pt[0], pt[1])
+                    val top = if (it.r.top < 30f) pt[1] else pt[1] - th
+                    bgP.color = col
+                    c.drawRect(pt[0], top, pt[0] + txtP.measureText(it.label) + 10f * s, top + th, bgP)
+                    c.drawText(it.label, pt[0] + 5f * s, top + th - 6f * s, txtP)
+                    c.restore()
+                }
+            }
+            // date and time in the upright top-left corner, for the family
+            val ax = if (rot == 180f || rot == 270f) bw else 0f
+            val ay = if (rot == 90f || rot == 180f) bh else 0f
+            stampP.textSize = 16f * s
+            c.save(); c.rotate(-rot, ax, ay)
+            val txt = "Basira  " + stampFmt.format(Date())
+            bgP.color = Color.argb(150, 0, 0, 0)
+            c.drawRect(ax + 10f * s, ay + 10f * s, ax + 20f * s + stampP.measureText(txt), ay + 36f * s, bgP)
+            c.drawText(txt, ax + 15f * s, ay + 30f * s, stampP)
+            c.restore()
+            true
+        }
+        overlay = fx
+        return fx
+    }
+
+    // ---------- per-frame work (analysis thread) ----------
+    private val tracker = Tracker()
+    private var rawBmp: Bitmap? = null
+    private val upM = Matrix()
+    private val upR = RectF()
 
     private fun analyze(img: ImageProxy) {
         val now = SystemClock.elapsedRealtime()
@@ -208,30 +302,131 @@ class MainActivity : AppCompatActivity() {
         if (d == null || now - lastRun < minIntervalMs) { img.close(); return }
         lastRun = now
         try {
-            val raw = img.toBitmap()
+            // copy the frame into one reused bitmap (no allocation per frame)
+            val plane = img.planes[0]
+            val raw: Bitmap = if (plane.pixelStride == 4 && plane.rowStride == img.width * 4) {
+                val b = rawBmp?.takeIf { it.width == img.width && it.height == img.height }
+                    ?: Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888).also { rawBmp = it }
+                plane.buffer.rewind(); b.copyPixelsFromBuffer(plane.buffer); b
+            } else img.toBitmap()
             val rot = img.imageInfo.rotationDegrees
+            val s2b = Matrix(img.imageInfo.sensorToBufferTransformMatrix)
             img.close()
-            val bmp = if (rot != 0) {
-                rotM.reset(); rotM.postRotate(rot.toFloat())
-                Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotM, false)
-            } else raw
+
             val t0 = SystemClock.elapsedRealtime()
-            val dets = d.detect(bmp)
+            val dets = d.detect(raw, rot)
             val ms = SystemClock.elapsedRealtime() - t0
+            val W = d.W; val H = d.H
+            val list = tracker.update(dets, W, H, now)
+            val alert = handleAlerts(list, now)
+
+            // upright → sensor, for drawing on the video
+            if (overlayOk) {
+                upM.reset(); upM.postRotate(rot.toFloat())
+                upR.set(0f, 0f, raw.width.toFloat(), raw.height.toFloat()); upM.mapRect(upR)
+                upM.postTranslate(-upR.left, -upR.top)
+                val u2b = Matrix(); upM.invert(u2b)
+                val b2s = Matrix(); s2b.invert(b2s)
+                u2b.postConcat(b2s)
+                val en = isEn
+                ovData = OvData(list.take(12).map {
+                    OvItem(RectF(it.x, it.y, it.x + it.w, it.y + it.h),
+                        Labels.name(it.cls, en) + "  " + String.format(Locale.US, "%.1f", it.dist) + (if (en) " m" else " م"),
+                        it.level)
+                }, u2b, now)
+            }
+
             val sb = StringBuilder("[")
-            dets.forEachIndexed { i, a ->
+            list.forEachIndexed { i, a ->
                 if (i > 0) sb.append(',')
                 sb.append('[').append(a.x.toInt()).append(',').append(a.y.toInt()).append(',')
                   .append(a.w.toInt()).append(',').append(a.h.toInt()).append(',')
-                  .append(String.format(Locale.US, "%.3f", a.s)).append(',').append(a.c).append(']')
+                  .append(a.cls).append(',').append(a.id).append(',')
+                  .append(String.format(Locale.US, "%.2f", a.dist)).append(',')
+                  .append(a.pos).append(',').append(a.level).append(']')
             }
             sb.append(']')
-            js("window.nativeDets&&window.nativeDets(${sb},${bmp.width},${bmp.height},$ms)")
-            if (bmp !== raw) bmp.recycle()
-            raw.recycle()
+            js("window.nativeDets&&window.nativeDets(${sb},$W,$H,$ms,$alert)")
+            if (raw !== rawBmp) raw.recycle()
         } catch (e: Throwable) {
             try { img.close() } catch (_: Throwable) {}
         }
+    }
+
+    // ---------- collision / too-close alerts ----------
+    @Volatile private var beepMode = 0
+    @Volatile private var beepAt = 0L
+    @Volatile private var beeping = true
+    private var tone: ToneGenerator? = null
+    private val spokeCls = HashMap<Int, Long>()
+    @Volatile private var quietUntil = 0L
+
+    /** Returns 1 when an alert was just spoken (the page then stays quiet for a moment). */
+    private fun handleAlerts(list: List<Tracker.Track>, now: Long): Int {
+        var mode = 0
+        for (t in list) {
+            if (t.level == 0 && t.dist > 2.5f) t.spoken = 0
+            if (t.muted || t.level == 0) continue
+            if (t.vehicle && t.level == 1) continue        // a car nearby: say it, don't beep
+            if (t.level > mode) mode = t.level
+        }
+        beepMode = if (beepsOn) mode else 0
+        beepAt = now
+
+        val en = isEn
+        for (t in list.sortedWith(compareByDescending<Tracker.Track> { it.level }.thenBy { it.dist })) {
+            if (t.level <= t.spoken) continue
+            val lvl = t.level
+            t.spoken = lvl
+            val gap = if (lvl == 2) 4000L else 10000L
+            if (now - (spokeCls[t.cls] ?: 0L) < gap) continue
+            if (lvl == 1 && tts?.isSpeaking == true) continue   // never cut a description for a gentle notice
+            spokeCls[t.cls] = now
+            val n = Labels.name(t.cls, en); val w = Labels.where(t.pos, en); val f = Labels.far(t.dist, en)
+            val msg = if (en) when {
+                lvl == 2 && t.vehicle -> "Careful! A $n $w. Please stay where you are."
+                lvl == 2 && t.ttc < 1.5f -> "Stop! There's a $n $w, $f."
+                lvl == 2 -> "Careful, there's a $n $w, $f."
+                t.vehicle -> "Heads up, there's a $n $w."
+                else -> "Heads up, a $n $w, $f."
+            } else when {
+                lvl == 2 && t.vehicle -> "حاسب! فيه $n $w. خليك مكانك لحظة."
+                lvl == 2 && t.ttc < 1.5f -> "اقف! فيه $n $w، $f."
+                lvl == 2 -> "حاسب، فيه $n $w، $f."
+                t.vehicle -> "خد بالك، فيه $n $w."
+                else -> "خد بالك، فيه $n $w، $f."
+            }
+            say(msg, if (en) "en" else "ar", rate, true)
+            if (lvl == 2) buzz(longArrayOf(0, 180, 90, 180))
+            quietUntil = now + 3500
+            return 1
+        }
+        return if (now < quietUntil) 1 else 0
+    }
+
+    private fun startBeeper() {
+        try { tone = ToneGenerator(AudioManager.STREAM_MUSIC, 70) } catch (_: Exception) {}
+        Thread {
+            var n = 0
+            while (beeping) {
+                val mode = if (SystemClock.elapsedRealtime() - beepAt < 600) beepMode else 0
+                try {
+                    when (mode) {
+                        2 -> { tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 70); if (n++ % 3 == 0) buzz(longArrayOf(0, 60)); Thread.sleep(230) }
+                        1 -> { tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 40); n = 0; Thread.sleep(850) }
+                        else -> { n = 0; Thread.sleep(100) }
+                    }
+                } catch (_: Exception) { try { Thread.sleep(200) } catch (_: Exception) {} }
+            }
+        }.apply { isDaemon = true; name = "beeper" }.start()
+    }
+
+    private fun buzz(p: LongArray) {
+        try {
+            @Suppress("DEPRECATION")
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            v.vibrate(VibrationEffect.createWaveform(p, -1))
+        } catch (_: Exception) {}
     }
 
     private fun watchThermal() {
@@ -242,7 +437,7 @@ class MainActivity : AppCompatActivity() {
                 s >= PowerManager.THERMAL_STATUS_CRITICAL -> 600L
                 s >= PowerManager.THERMAL_STATUS_SEVERE -> 300L
                 s >= PowerManager.THERMAL_STATUS_MODERATE -> 140L
-                else -> 70L
+                else -> 50L
             }
             js("window.nativeThermal&&window.nativeThermal($s)")
         }
@@ -405,17 +600,75 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(e)
     }
 
-    // ================= speech =================
+    // ================= speech (friendly Egyptian Arabic voice) =================
+    private val GOOGLE_TTS = "com.google.android.tts"
+    private var arabicOk = false
+    private var askedInstall = false
+    @Volatile private var isEn = false
+    @Volatile private var rate = 1f
+    @Volatile private var beepsOn = true
+
+    private fun hasPkg(p: String) = try { packageManager.getPackageInfo(p, 0); true } catch (e: Exception) { false }
+
+    /** Samsung's own engine often has no Arabic voice, so Google's engine is preferred. */
+    private fun initTts(engine: String?) {
+        ttsReady = false; ttsLang = ""
+        val listener = TextToSpeech.OnInitListener { st ->
+            if (st != TextToSpeech.SUCCESS) { if (engine != null) { tts?.shutdown(); initTts(null) }; return@OnInitListener }
+            ttsReady = true
+            arabicOk = hasArabic()
+            if (!arabicOk && engine != null && tts?.defaultEngine != engine) { tts?.shutdown(); initTts(null); return@OnInitListener }
+            if (!arabicOk && !askedInstall) {
+                askedInstall = true
+                js("window.toast&&window.toast('حمّل صوت عربي من إعدادات تحويل النص إلى كلام')")
+                try { startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) } catch (_: Exception) {}
+            }
+            tts?.setPitch(1.05f)
+        }
+        tts = if (engine != null) TextToSpeech(this, listener, engine) else TextToSpeech(this, listener)
+    }
+
+    private fun hasArabic(): Boolean {
+        val t = tts ?: return false
+        return try { t.isLanguageAvailable(Locale("ar", "EG")) >= TextToSpeech.LANG_AVAILABLE ||
+                     t.isLanguageAvailable(Locale("ar")) >= TextToSpeech.LANG_AVAILABLE } catch (e: Exception) { false }
+    }
+
+    /** best installed voice: offline first, Egyptian for Arabic, highest quality */
+    private fun pickVoice(t: TextToSpeech, en: Boolean): Boolean {
+        val vs: Set<Voice> = try { t.voices ?: emptySet() } catch (e: Exception) { emptySet() }
+        val lang = if (en) "en" else "ar"
+        val best = vs.filter { it.locale.language == lang &&
+                !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+            .sortedWith(compareBy<Voice>({ it.isNetworkConnectionRequired },
+                { if (en) (if (it.locale.country == "US") 0 else 1) else (if (it.locale.country == "EG") 0 else 1) },
+                { -it.quality }))
+            .firstOrNull() ?: return false
+        return t.setVoice(best) == TextToSpeech.SUCCESS
+    }
+
     private fun say(text: String, lang: String, rate: Float, urgent: Boolean) {
         val t = tts ?: return
         if (!ttsReady) return
         if (lang != ttsLang) {
-            val loc = if (lang == "en") Locale.US else Locale("ar", "EG")
-            if (t.setLanguage(loc) < TextToSpeech.LANG_AVAILABLE && lang != "en") t.setLanguage(Locale("ar"))
+            val en = lang == "en"
+            if (!pickVoice(t, en)) {
+                val loc = if (en) Locale.US else Locale("ar", "EG")
+                if (t.setLanguage(loc) < TextToSpeech.LANG_AVAILABLE && !en) t.setLanguage(Locale("ar"))
+            }
             ttsLang = lang
         }
         t.setSpeechRate(rate)
-        t.speak(text, if (urgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "b${System.nanoTime()}")
+        // always replace what is being said: old sentences in a queue are what made it feel late
+        if (!urgent && t.isSpeaking) return
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "b${System.nanoTime()}")
+    }
+
+    private fun loadPrefs() {
+        val p = prefObj()
+        isEn = p.optString("lang", "ar") == "en"
+        rate = p.optDouble("rate", 1.0).toFloat()
+        beepsOn = p.optBoolean("beeps", true)
     }
 
     private fun prefObj(): JSONObject = try { JSONObject(prefs.getString("p", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
@@ -460,9 +713,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun isNative(): Boolean = true
         @JavascriptInterface fun startCamera() = runOnUiThread { this@MainActivity.startCamera() }
         @JavascriptInterface fun getPrefs(): String = prefs.getString("p", "{}") ?: "{}"
-        @JavascriptInterface fun setPrefs(json: String) { prefs.edit().putString("p", json).apply() }
+        @JavascriptInterface fun setPrefs(json: String) { prefs.edit().putString("p", json).commit(); loadPrefs() }
         @JavascriptInterface fun speak(text: String, lang: String, rate: Double, urgent: Boolean) = say(text, lang, rate.toFloat(), urgent)
         @JavascriptInterface fun isSpeaking(): Boolean = tts?.isSpeaking == true
+        @JavascriptInterface fun quiet(): Boolean = SystemClock.elapsedRealtime() < quietUntil
+        @JavascriptInterface fun arabicVoice(): Boolean = arabicOk
         @JavascriptInterface fun startGps() { gpsWanted = true; runOnUiThread { startLocation() } }
         @JavascriptInterface fun sos() = runOnUiThread { this@MainActivity.sos() }
         @JavascriptInterface fun setDim(dim: Boolean) = runOnUiThread {

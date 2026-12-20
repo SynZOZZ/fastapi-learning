@@ -1,6 +1,6 @@
 # Basira (بصيرة) — vision assistant for blind users
 
-Android app: the phone camera + YOLOv8n speaks what is in front of the user (Arabic or English),
+Android app: the phone camera + YOLO11n speaks what is in front of the user (Arabic or English),
 with direction and approximate distance, warns about vehicles and close obstacles,
 records the day in 5-minute video segments for the family, and sends an SOS (SMS with location + call).
 
