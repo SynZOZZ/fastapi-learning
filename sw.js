@@ -1,6 +1,6 @@
 // NoorWayz service worker: works offline after the first visit, and turns on cross-origin isolation
 // (faster multi-threaded WebAssembly) by adding COOP/COEP headers to this site's own files.
-const CACHE = 'noorwayz-v1';
+const CACHE = 'noorwayz-v3';
 const BIG = /\/(models|ort|icons)\//;
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
