@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [ main, master, yolo-apk ]
+    paths-ignore: [ 'ios/**', 'web/**', 'scripts/export_coreml.py', 'scripts/export_depth_web.py', '.github/workflows/build-ios.yml', '.github/workflows/web-models.yml' ]
   workflow_dispatch:
 
 permissions:

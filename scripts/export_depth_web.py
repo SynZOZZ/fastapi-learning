@@ -1,26 +1,24 @@
-"""fp16 copy of the depth model for the web app (WebGPU). Checks it against the fp32 model."""
-import sys, numpy as np, onnx
+"""Depth model for the web app (WebGPU): an fp16 copy (half the download) plus reference values.
+The browser runs a fixed test pattern through the model it downloaded and compares the result with
+these fp32 reference values; if the phone's GPU gets it wrong, the app switches to the fp32 model."""
+import json, sys, numpy as np, onnx
 from onnxconverter_common import float16
+import onnxruntime as ort
 
-src, dst = sys.argv[1], sys.argv[2]
-m16 = float16.convert_float_to_float16(onnx.load(src), keep_io_types=True)
-onnx.save(m16, dst)
+src, dst, ref_json = sys.argv[1], sys.argv[2], sys.argv[3]
+onnx.save(float16.convert_float_to_float16(onnx.load(src), keep_io_types=True), dst)
 
 H, W = 224, 168
-rng = np.random.default_rng(0)
-img = np.zeros((H, W, 3), np.float32) + 0.55; img[: H // 2] = 0.8
-img += rng.normal(0, 0.03, img.shape).astype(np.float32)
-mean = np.array([0.485, 0.456, 0.406], np.float32); std = np.array([0.229, 0.224, 0.225], np.float32)
-x = ((img - mean) / std).transpose(2, 0, 1)[None].astype(np.float32)
-
-import onnxruntime as ort
-ref = ort.InferenceSession(src).run(None, {"pixel_values": x})[0]
+n = 3 * H * W
+i = np.arange(n, dtype=np.int64)
+x = (((i * 2654435761) % 1000) / 1000.0).astype(np.float32).reshape(1, 3, H, W) * 2 - 1   # same pattern in app.js
+out = ort.InferenceSession(src).run(None, {"pixel_values": x})[0].reshape(-1)
+q = H * W
+idx = [int((k * 877) % q) for k in range(256)]
+json.dump({"idx": idx, "val": [round(float(out[j]), 4) for j in idx]}, open(ref_json, "w"))
+print("reference saved; fp32 range %.2f..%.2f m" % (out.min(), out.max()))
 try:
-    out = ort.InferenceSession(dst).run(None, {"pixel_values": x})[0]
+    o16 = ort.InferenceSession(dst).run(None, {"pixel_values": x})[0].reshape(-1)
+    print("fp16 on CPU: mean diff %.3f m" % float(np.abs(o16 - out).mean()))
 except Exception as e:
-    print("ORT CPU cannot run fp16 (", str(e)[:120], ") -> onnx reference evaluator")
-    from onnx.reference import ReferenceEvaluator
-    out = ReferenceEvaluator(dst).run(None, {"pixel_values": x})[0]
-d = np.abs(out.astype(np.float32) - ref)
-print("fp16 vs fp32: mean %.3f m, max %.3f m, ref median %.2f m" % (d.mean(), d.max(), float(np.median(ref))))
-assert np.isfinite(out).all() and d.mean() < 0.15, "fp16 model too far from fp32"
+    print("fp16 not runnable on CPU here (checked in the browser instead):", str(e)[:100])
