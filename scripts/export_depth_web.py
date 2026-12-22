@@ -4,10 +4,15 @@ these fp32 reference values; if the phone's GPU gets it wrong, the app switches 
 import json, sys, numpy as np, onnx
 from onnxconverter_common import float16
 import onnxruntime as ort
-
 src, dst, ref_json = sys.argv[1], sys.argv[2], sys.argv[3]
-# keep the resize steps in fp32 (not every runtime has fp16 Resize); everything else fp16
-onnx.save(float16.convert_float_to_float16(onnx.load(src), keep_io_types=True,
+# 1) fold constants: the fixed-size position-embedding resize (bicubic) becomes a plain table
+import os
+folded = os.path.join(os.path.dirname(dst) or ".", "depth_fp32.onnx")
+so = ort.SessionOptions(); so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+so.optimized_model_filepath = folded
+ort.InferenceSession(src, so, providers=["CPUExecutionProvider"])
+# 2) fp16 copy, keeping the remaining (bilinear) resize steps in fp32
+onnx.save(float16.convert_float_to_float16(onnx.load(folded), keep_io_types=True,
                                            op_block_list=list(float16.DEFAULT_OP_BLOCK_LIST) + ["Resize"]), dst)
 
 H, W = 224, 168

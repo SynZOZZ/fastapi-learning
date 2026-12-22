@@ -195,15 +195,16 @@ async function loadModels() {
       if (md < 0.05) { yoloS = gpu; engine = 'YOLO11n · GPU'; cpu.release && cpu.release(); }
     } catch (e) { console.warn('webgpu yolo', e); }
   }
-  if (adapter) {     // distance model: the half-size copy first, checked against reference values on this phone's GPU
+  const cpuDepth = /[?&]depthcpu/.test(location.search);       // debug: run the distance model on the CPU
+  if (adapter || cpuDepth) {     // distance model: the half-size copy first, checked against reference values on this phone's GPU
     let ref = null;
     try { ref = await (await fetch('models/depth_ref.json')).json(); } catch (e) {}
     const pat = new Float32Array(3 * DW * DH);
     for (let i = 0; i < pat.length; i++) pat[i] = ((i * 2654435761) % 1000) / 1000 * 2 - 1;     // same pattern as the export script
-    for (const [file, label] of [['models/depth_fp16.onnx', ''], ['models/depth_fp32.onnx', ' (full)']]) {
+    for (const [file, label] of (cpuDepth ? [['models/depth_fp32.onnx', ' (cpu)']] : [['models/depth_fp16.onnx', ''], ['models/depth_fp32.onnx', ' (full)']])) {
       try {
         const db = await fetchModel(file, (en() ? 'Distance model' : 'نموذج المسافات') + label);
-        const s = await ort.InferenceSession.create(db, { executionProviders: ['webgpu'] });
+        const s = await ort.InferenceSession.create(db, { executionProviders: [cpuDepth ? 'wasm' : 'webgpu'] });
         dIn = s.inputNames[0];
         const o = (await s.run({ [dIn]: new ort.Tensor('float32', pat.slice(), [1, 3, DH, DW]) }))[s.outputNames[0]].data;
         let ok = o.length >= DW * DH, diff = 0;
@@ -220,7 +221,7 @@ async function loadModels() {
 
 // ---------------- camera, tilt, location, motion ----------------
 const vid = $('vid');
-let stream = null, pitch = 0, gps = null;
+let stream = null, pitch = 0, pitchKnown = false, gps = null;
 async function startCamera() {
   const video = { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } };
   try { stream = await navigator.mediaDevices.getUserMedia({ video, audio: P.record && P.audio }); }
@@ -231,7 +232,7 @@ async function askSensors() {
   try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
   try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) {}
   // beta = 90 when the phone stands upright: the back camera then looks at the horizon
-  addEventListener('deviceorientation', e => { if (e.beta != null) pitch = 90 - e.beta; });
+  addEventListener('deviceorientation', e => { if (e.beta != null) { pitch = 90 - e.beta; pitchKnown = true; } });
   let lastJolt = 0;
   addEventListener('devicemotion', e => {
     const a = e.acceleration, r = e.rotationRate; if (!a) return;
@@ -293,7 +294,7 @@ async function runDepth() {
   const o = await onGPU(() => depthS.run({ [dIn]: new ort.Tensor('float32', dBuf, [1, 3, DH, DW]) }));
   const d = Float32Array.from(o[depthS.outputNames[0]].data.subarray(0, q));
   const ob = finder.analyse(d, DW, DH, DH / 1.23, pitch);
-  updateDepth(ob, finder.drop, performance.now());
+  updateDepth(ob, pitchKnown && finder.drop, performance.now());   // no tilt sensor → no stairs guess
 }
 
 // smoothing of the depth obstacle
