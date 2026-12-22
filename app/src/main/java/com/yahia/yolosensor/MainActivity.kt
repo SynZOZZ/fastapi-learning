@@ -81,7 +81,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Basira — vision assistant for blind users (optimised for Galaxy M52 / Snapdragon 778G).
+ * NoorWayz (نور وايز) — vision assistant for blind users (optimised for Galaxy M52 / Snapdragon 778G).
  * Native: CameraX preview + analysis + hardware H.264 recording with yellow object labels burned in,
  * ONNX Runtime (XNNPACK) YOLO11n, object tracking, collision alerts (beeps, vibration, short speech),
  * Arabic TTS, GPS, SOS, volume keys, thermal throttling. UI + narration live in the WebView.
@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity() {
     private var ttsLang = ""
     private val prefs by lazy { getSharedPreferences("basira", Context.MODE_PRIVATE) }
     private val url = "https://appassets.androidplatform.net/assets/www/index.html"
-    private val folder = "Basira"
+    private val folder = "NoorWayz"
 
     private val perms: Array<String> by lazy {
         val p = mutableListOf(
@@ -291,7 +291,7 @@ class MainActivity : AppCompatActivity() {
             val ay = if (rot == 90f || rot == 180f) bh else 0f
             stampP.textSize = 16f * s
             c.save(); c.rotate(-rot, ax, ay)
-            val txt = "Basira  " + stampFmt.format(Date())
+            val txt = "NoorWayz  " + stampFmt.format(Date())
             bgP.color = Color.argb(150, 0, 0, 0)
             c.drawRect(ax + 10f * s, ay + 10f * s, ax + 20f * s + stampP.measureText(txt), ay + 36f * s, bgP)
             c.drawText(txt, ax + 15f * s, ay + 30f * s, stampP)
@@ -608,7 +608,7 @@ class MainActivity : AppCompatActivity() {
     private fun startSegment() {
         val vc = videoCapture ?: return
         if (recording != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        val name = "basira_${stamp()}"
+        val name = "noorwayz_${stamp()}"
         curName = name
         val pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val cv = ContentValues().apply {
@@ -831,7 +831,7 @@ class MainActivity : AppCompatActivity() {
         val en = p.optString("lang", "ar") == "en"
         val lang = if (en) "en" else "ar"
         val phone = p.optString("phone", "").trim()
-        val name = p.optString("name", "").ifBlank { if (en) "Basira user" else "مستخدم بصيرة" }
+        val name = p.optString("name", "").ifBlank { if (en) "NoorWayz user" else "مستخدم نور وايز" }
         js("window.onSos&&window.onSos()")
         if (phone.isEmpty()) {
             say(if (en) "No emergency number is set. Ask your family to set it." else "رقم الطوارئ مش متسجل. اطلب من أسرتك يضبطه.", lang, 1f, true)
@@ -839,8 +839,8 @@ class MainActivity : AppCompatActivity() {
         }
         val l = lastLoc
         val where = if (l != null) "https://maps.google.com/?q=${l.latitude},${l.longitude}" else if (en) "location unknown" else "الموقع غير معروف"
-        val msg = if (en) "EMERGENCY from Basira: $name needs help. Location: $where"
-                  else "استغاثة من بصيرة: $name محتاج مساعدة. الموقع: $where"
+        val msg = if (en) "EMERGENCY from NoorWayz: $name needs help. Location: $where"
+                  else "استغاثة من نور وايز: $name محتاج مساعدة. الموقع: $where"
         var sent = false
         try {
             if (granted(Manifest.permission.SEND_SMS)) {

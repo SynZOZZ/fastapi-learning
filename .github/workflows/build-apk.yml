@@ -55,6 +55,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Basira.apk
+          cp app/build/outputs/apk/release/app-release.apk NoorWayz.apk && cp NoorWayz.apk Basira.apk
           gh release delete latest-apk -y --cleanup-tag || true
-          gh release create latest-apk Basira.apk --target ${{ github.sha }} --title "Basira (بصيرة) APK" --notes "Latest build of Basira — vision assistant for blind users."
+          gh release create latest-apk NoorWayz.apk Basira.apk --target ${{ github.sha }} --title "NoorWayz (نور وايز) APK" --notes "Latest build of NoorWayz — vision assistant for blind users."

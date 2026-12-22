@@ -1,4 +1,4 @@
-// Basira — vision assistant for blind users
+// NoorWayz (نور وايز) — vision assistant for blind users
 // YOLO11n (native ONNX Runtime on Android) + friendly Arabic guidance + day-long recording for family + SOS
 {
 const SZ = 416, IOU = 0.45, CONF = 0.45;
@@ -29,13 +29,13 @@ const T = {
   ar:{ pos:['على شمالك','قدامك','على يمينك'], there:'فيه ', comma:'، ', and:'، و', none:'مفيش حاجة قدامك دلوقتي، الطريق فاضي',
        far:d=>{ const n=Math.max(1,Math.round(d/0.7)); return n<=10 ? 'على بعد '+STEPS_AR[n] : `على بعد حوالي ${Math.round(d)} متر`; },
        more:n=>`وفيه ${n} حاجات تانية حواليك`, people:n=>`فيه ${n} أشخاص حواليك`,
-       ready:'أهلاً بيك، أنا بصيرة ومعاك. هنبهك لو فيه حاجة قريبة منك. ولو عايز تعرف إيه اللي قدامك، المس الشاشة.', recOn:' والتسجيل شغال عشان أسرتك تطمن عليك.',
+       ready:'أهلاً بيك، أنا نور وايز ومعاك. هنبهك لو فيه حاجة قريبة منك. ولو عايز تعرف إيه اللي قدامك، المس الشاشة.', recOn:' والتسجيل شغال عشان أسرتك تطمن عليك.',
        help:'إنت كويس؟ لو محتاج مساعدة، دوس مطوّل على زرار رفع الصوت وهكلم أسرتك.', test:'أهلاً، ده صوتي. لو سامعني كويس يبقى كله تمام.',
        noVoice:'مفيش صوت عربي على الموبايل. حمّله من إعدادات تحويل النص إلى كلام.' },
   en:{ pos:['on your left','in front of you','on your right'], there:'a ', comma:', ', and:', and ', none:'Nothing in front of you right now, the way is clear',
        far:d=>{ const n=Math.max(1,Math.round(d/0.7)); return n===1 ? 'one step away' : n<=10 ? `${n} steps away` : `about ${Math.round(d)} meters away`; },
        more:n=>`and ${n} more things around you`, people:n=>`${n} people around you`,
-       ready:"Hi, I'm Basira and I'm with you. I'll let you know if something gets close. Tap the screen any time to hear what's in front of you.", recOn:' Recording is on so your family can check in.',
+       ready:"Hi, I'm NoorWayz and I'm with you. I'll let you know if something gets close. Tap the screen any time to hear what's in front of you.", recOn:' Recording is on so your family can check in.',
        help:'Are you okay? If you need help, hold the volume up button and I will call your family.', test:'Hi, this is my voice. If you can hear me clearly, all is good.',
        noVoice:'No Arabic voice found.' }
 };
@@ -260,7 +260,7 @@ function setRecording(on){
   if(on){ A.recStart(!!P.audio, +P.capGB || 8); if(!recOn){ recOn = true; protect=false; track=[]; clearInterval(segTimer); segTimer = setInterval(()=>cut(true), SEG_MS); } }
   else if(recOn){ recOn = false; clearInterval(segTimer); cut(false); }
   $('recp').textContent = recOn ? 'REC ●' : 'REC off'; $('recp').classList.toggle('on', recOn);
-  $('iRec').textContent = recOn ? ('On → Movies/Basira' + (window.labelsInVideo ? ' · labels' : '')) : 'Off';
+  $('iRec').textContent = recOn ? ('On → Movies/NoorWayz' + (window.labelsInVideo ? ' · labels' : '')) : 'Off';
 }
 
 // ---------- settings ----------

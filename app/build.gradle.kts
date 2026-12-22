@@ -11,8 +11,8 @@ android {
         applicationId = "com.yahia.yolosensor"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "5.0-yolo11s-depth"
+        versionCode = 6
+        versionName = "5.1-noorwayz"
         // Galaxy M52 (and all modern phones) are 64-bit ARM: ship only that native library
         ndk { abiFilters += listOf("arm64-v8a") }
     }
