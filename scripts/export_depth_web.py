@@ -6,7 +6,9 @@ from onnxconverter_common import float16
 import onnxruntime as ort
 
 src, dst, ref_json = sys.argv[1], sys.argv[2], sys.argv[3]
-onnx.save(float16.convert_float_to_float16(onnx.load(src), keep_io_types=True), dst)
+# keep the resize steps in fp32 (not every runtime has fp16 Resize); everything else fp16
+onnx.save(float16.convert_float_to_float16(onnx.load(src), keep_io_types=True,
+                                           op_block_list=list(float16.DEFAULT_OP_BLOCK_LIST) + ["Resize"]), dst)
 
 H, W = 224, 168
 n = 3 * H * W
