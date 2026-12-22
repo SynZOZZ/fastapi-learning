@@ -14,6 +14,10 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Handler
@@ -145,6 +149,7 @@ class MainActivity : AppCompatActivity() {
         web.addJavascriptInterface(Bridge(), "Android")
 
         watchThermal()
+        startTilt()
         if (perms.all { granted(it) }) web.loadUrl(url)
         else ActivityCompat.requestPermissions(this, perms, 1)
     }
@@ -164,6 +169,8 @@ class MainActivity : AppCompatActivity() {
         lm.removeUpdates(locListener)
         recording?.stop()
         analysisExec.shutdown()
+        depthExec.shutdown()
+        try { (getSystemService(Context.SENSOR_SERVICE) as SensorManager).unregisterListener(tiltListener) } catch (_: Exception) {}
         beeping = false
         overlay?.close(); overlayThread.quitSafely()
         try { tone?.release() } catch (_: Exception) {}
@@ -178,7 +185,7 @@ class MainActivity : AppCompatActivity() {
     private var videoCapture: VideoCapture<Recorder>? = null
     private var videoOk = false
     private var cameraStarted = false
-    @Volatile private var minIntervalMs = 50L      // up to ~20 detections/s; frames in between are dropped, never queued
+    @Volatile private var minIntervalMs = 66L      // up to ~15 detections/s; frames in between are dropped, never queued
     @Volatile private var lastRun = 0L
     private val rotM = Matrix()
 
@@ -189,6 +196,11 @@ class MainActivity : AppCompatActivity() {
             val d = try { Detector(this) } catch (e: Throwable) { null }
             detector = d
             runOnUiThread { bindCamera(d?.engine ?: "error") }
+        }
+        depthExec.execute {                                  // distance model: walls, poles, anything in the way
+            depth = try { Depth(this) } catch (e: Throwable) { null }
+            js("window.nativeDepth&&window.nativeDepth(${depth != null})")
+            if (depth != null) js("window.engineExtra&&window.engineExtra(' + Depth V2')")
         }
     }
 
@@ -318,7 +330,9 @@ class MainActivity : AppCompatActivity() {
             val ms = SystemClock.elapsedRealtime() - t0
             val W = d.W; val H = d.H
             val list = tracker.update(dets, W, H, now)
-            val alert = handleAlerts(list, now)
+            feedDepth(raw, rot, now)
+            val ds = depthSnap?.takeIf { now - it.at < 900 }
+            val alert = handleAlerts(list, ds, now)
 
             // upright → sensor, for drawing on the video
             if (overlayOk) {
@@ -329,11 +343,16 @@ class MainActivity : AppCompatActivity() {
                 val b2s = Matrix(); s2b.invert(b2s)
                 u2b.postConcat(b2s)
                 val en = isEn
-                ovData = OvData(list.take(12).map {
-                    OvItem(RectF(it.x, it.y, it.x + it.w, it.y + it.h),
+                val items = ArrayList<OvItem>()
+                list.take(12).forEach {
+                    items += OvItem(RectF(it.x, it.y, it.x + it.w, it.y + it.h),
                         Labels.name(it.cls, en) + "  " + String.format(Locale.US, "%.1f", it.dist) + (if (en) " m" else " م"),
                         it.level)
-                }, u2b, now)
+                }
+                if (ds != null) items += OvItem(RectF(ds.x * W, ds.y * H, (ds.x + ds.w) * W, (ds.y + ds.h) * H),
+                    Labels.kindShort(ds.kind, en) + "  " + String.format(Locale.US, "%.1f", ds.dist) + (if (en) " m" else " م"),
+                    ds.level)
+                ovData = OvData(items, u2b, now)
             }
 
             val sb = StringBuilder("[")
@@ -346,11 +365,112 @@ class MainActivity : AppCompatActivity() {
                   .append(a.pos).append(',').append(a.level).append(']')
             }
             sb.append(']')
-            js("window.nativeDets&&window.nativeDets(${sb},$W,$H,$ms,$alert)")
+            val dj = if (ds == null) "null" else String.format(Locale.US, "[%d,%d,%d,%d,%.2f,%d,%d,%d]",
+                (ds.x * W).toInt(), (ds.y * H).toInt(), (ds.w * W).toInt(), (ds.h * H).toInt(), ds.dist, ds.kind, ds.pos, ds.level)
+            js("window.nativeDets&&window.nativeDets(${sb},$W,$H,$ms,$alert,$dj)")
             if (raw !== rawBmp) raw.recycle()
         } catch (e: Throwable) {
             try { img.close() } catch (_: Throwable) {}
         }
+    }
+
+    // ---------- depth: obstacles without a name (walls, lamp posts, columns…) ----------
+    private var depth: Depth? = null
+    private val depthExec: ExecutorService = Executors.newSingleThreadExecutor()
+    @Volatile private var depthBusy = false
+    private val dBmp = Bitmap.createBitmap(Depth.W, Depth.H, Bitmap.Config.ARGB_8888)
+    private val dCanvas = android.graphics.Canvas(dBmp)
+    private val dPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val dM = Matrix()
+    @Volatile private var pitchDeg = 0f
+    class DSnap(val dist: Float, val kind: Int, val x: Float, val y: Float, val w: Float, val h: Float,
+                val pos: Int, val level: Int, val ttc: Float, val muted: Boolean, val at: Long)
+    @Volatile private var depthSnap: DSnap? = null
+    // smoothing state (depth thread only)
+    private var dDist = 99f; private var dRate = 0f; private var dLast = 0L; private var dHits = 0; private var dMiss = 0
+    private var dLevel = 0; private var dLowSince = 0L; private var dCalm = 0L; private var dMuted = false; private var dMutedDist = 0f
+
+    private val tiltListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val gx = e.values[0]; val gy = e.values[1]; val gz = e.values[2]
+            val n = Math.sqrt((gx * gx + gy * gy + gz * gz).toDouble()).toFloat()
+            if (n > 1f) pitchDeg = Math.toDegrees(Math.asin((gz / n).toDouble().coerceIn(-1.0, 1.0))).toFloat()
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
+    private fun startTilt() {
+        val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val s = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        sm.registerListener(tiltListener, s, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    /** hands the newest frame to the depth model whenever it is free (about 3–5 times a second) */
+    private fun feedDepth(raw: Bitmap, rot: Int, now: Long) {
+        val dep = depth ?: return
+        if (depthBusy) return
+        dM.reset(); dM.postRotate(rot.toFloat())
+        upR.set(0f, 0f, raw.width.toFloat(), raw.height.toFloat()); dM.mapRect(upR)
+        dM.postTranslate(-upR.left, -upR.top)
+        dM.postScale(Depth.W / upR.width(), Depth.H / upR.height())
+        dCanvas.drawBitmap(raw, dM, dPaint)
+        depthBusy = true
+        val pitch = pitchDeg
+        depthExec.execute {
+            try {
+                val o = dep.find(dBmp, pitch)
+                val t = SystemClock.elapsedRealtime()
+                updateDepth(o, t)
+                updateDrop(dep.dropAhead, t)
+            } catch (_: Throwable) {
+            } finally { depthBusy = false }
+        }
+    }
+
+    // stairs going down / a kerb: gentle spoken notice only, after 3 frames in a row
+    private var dropHits = 0
+    private var dropSaid = 0L
+    private fun updateDrop(drop: Boolean, now: Long) {
+        dropHits = if (drop) dropHits + 1 else 0
+        if (dropHits == 3 && now - dropSaid > 15000 && now > quietUntil) {
+            dropSaid = now
+            val en = isEn
+            say(if (en) "Heads up, the ground drops ahead. Maybe stairs or a kerb." else "خد بالك، الأرض نازلة قدامك. ممكن سلم أو رصيف.",
+                if (en) "en" else "ar", rate, tts?.isSpeaking != true)
+            buzz(longArrayOf(0, 90, 120, 90))
+            quietUntil = now + 3000
+        }
+    }
+
+    private fun updateDepth(o: Depth.Obstacle?, now: Long) {
+        if (o == null) {
+            if (++dMiss >= 2) { dHits = 0; dLevel = 0; dMuted = false; dCalm = 0; depthSnap = null }
+            return
+        }
+        dMiss = 0
+        val dt = (now - dLast) / 1000f
+        if (dHits > 0 && dt in 0.05f..1.2f) {
+            val r = (dDist - o.dist) / dt                     // metres per second, >0 = getting closer
+            dRate = 0.5f * dRate + 0.5f * r
+            dDist = 0.5f * dDist + 0.5f * o.dist
+        } else { dDist = o.dist; dRate = 0f }
+        dLast = now; dHits++
+        val ttc = if (dRate > 0.2f) dDist / dRate else Float.POSITIVE_INFINITY
+        // the depth model is slower than YOLO, so it warns a little earlier
+        val raw = when {
+            dHits < 2 -> 0
+            dDist < 1.1f || (ttc < 1.8f && dDist < 2.2f) -> 2
+            dDist < 1.9f -> 1
+            else -> 0
+        }
+        if (raw >= dLevel) { dLevel = raw; dLowSince = 0 }
+        else { if (dLowSince == 0L) dLowSince = now; if (now - dLowSince > 600) { dLevel = raw; dLowSince = 0 } }
+        // standing still in front of a wall: quiet after 6 s, until it gets clearly closer
+        if (dLevel > 0 && ttc == Float.POSITIVE_INFINITY) {
+            if (dCalm == 0L) dCalm = now
+            if (!dMuted && now - dCalm > 6000) { dMuted = true; dMutedDist = dDist }
+        } else dCalm = 0
+        if (dMuted && (dDist < dMutedDist * 0.7f || dLevel == 0)) { dMuted = false; dCalm = 0 }
+        depthSnap = DSnap(dDist, o.kind, o.x, o.y, o.w, o.h, o.pos, dLevel, ttc, dMuted, now)
     }
 
     // ---------- collision / too-close alerts ----------
@@ -362,8 +482,15 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var quietUntil = 0L
 
     /** Returns 1 when an alert was just spoken (the page then stays quiet for a moment). */
-    private fun handleAlerts(list: List<Tracker.Track>, now: Long): Int {
+    private var dSpoken = 0
+    private var dZero = 0L
+
+    private fun handleAlerts(list: List<Tracker.Track>, ds: DSnap?, now: Long): Int {
         var mode = 0
+        // is the depth obstacle simply something YOLO already named? then YOLO speaks for it
+        val covered = ds != null && list.any { it.level > 0 && Math.abs(it.dist - ds.dist) < 0.7f }
+        if (ds != null && ds.level > 0 && !covered && !ds.muted) mode = ds.level
+        if (ds == null || ds.level == 0) { if (dZero == 0L) dZero = now; if (now - dZero > 1500) dSpoken = 0 } else dZero = 0
         for (t in list) {
             if (t.level == 0 && t.dist > 2.5f) t.spoken = 0
             if (t.muted || t.level == 0) continue
@@ -401,6 +528,30 @@ class MainActivity : AppCompatActivity() {
             quietUntil = now + 3500
             return 1
         }
+        // a wall, a lamp post or anything else in the way that has no name
+        if (ds != null && !covered && ds.level > dSpoken) {
+            val lvl = ds.level
+            dSpoken = lvl
+            val key = -10 - ds.kind
+            val gap = if (lvl == 2) 4000L else 10000L
+            if (now - (spokeCls[key] ?: 0L) >= gap && !(lvl == 1 && tts?.isSpeaking == true)) {
+                spokeCls[key] = now
+                val n = Labels.kind(ds.kind, en); val w = Labels.where(ds.pos, en); val f = Labels.far(ds.dist, en)
+                val msg = if (en) when {
+                    lvl == 2 && ds.ttc < 1.5f -> "Stop! There's $n $w, $f."
+                    lvl == 2 -> "Careful, there's $n $w, $f."
+                    else -> "Heads up, $n $w, $f."
+                } else when {
+                    lvl == 2 && ds.ttc < 1.5f -> "اقف! فيه $n $w، $f."
+                    lvl == 2 -> "حاسب، فيه $n $w، $f."
+                    else -> "خد بالك، فيه $n $w، $f."
+                }
+                say(msg, if (en) "en" else "ar", rate, true)
+                if (lvl == 2) buzz(longArrayOf(0, 180, 90, 180))
+                quietUntil = now + 3500
+                return 1
+            }
+        }
         return if (now < quietUntil) 1 else 0
     }
 
@@ -437,7 +588,7 @@ class MainActivity : AppCompatActivity() {
                 s >= PowerManager.THERMAL_STATUS_CRITICAL -> 600L
                 s >= PowerManager.THERMAL_STATUS_SEVERE -> 300L
                 s >= PowerManager.THERMAL_STATUS_MODERATE -> 140L
-                else -> 50L
+                else -> 66L
             }
             js("window.nativeThermal&&window.nativeThermal($s)")
         }

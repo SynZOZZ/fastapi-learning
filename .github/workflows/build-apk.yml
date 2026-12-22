@@ -19,6 +19,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Distance model (Depth Anything V2, metric, small): exported once, then cached
+      - uses: actions/cache@v4
+        id: depthcache
+        with:
+          path: app/src/main/assets/www/depth.onnx
+          key: depth-da2-metric-indoor-small-168x224-v1
+
+      - uses: actions/setup-python@v5
+        if: steps.depthcache.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.11'
+
+      - name: Export depth model
+        if: steps.depthcache.outputs.cache-hit != 'true'
+        run: |
+          pip install --quiet torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet transformers==4.46.3 onnx==1.16.2 onnxruntime==1.20.1 numpy==1.26.4
+          python scripts/export_depth.py app/src/main/assets/www/depth.onnx
+          ls -la app/src/main/assets/www/
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'

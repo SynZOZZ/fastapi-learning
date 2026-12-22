@@ -15,7 +15,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Native YOLO11n detector — ONNX Runtime Android with the XNNPACK CPU backend.
+ * Native YOLO11s detector — ONNX Runtime Android with the XNNPACK CPU backend.
  * Tuned for Snapdragon 778G (Galaxy M52): 4 threads on the big cores.
  * Rotation + letterbox happen in a single bitmap draw, so there is no extra copy per frame.
  */
@@ -44,7 +44,7 @@ class Detector(ctx: Context) {
     var H = 0; private set
 
     init {
-        val bytes = ctx.assets.open("www/yolo11n.onnx").use { it.readBytes() }
+        val bytes = ctx.assets.open("www/yolo11s.onnx").use { it.readBytes() }
         var label: String
         var s: OrtSession
         try {
@@ -53,13 +53,13 @@ class Detector(ctx: Context) {
             o.addXnnpack(mapOf("intra_op_num_threads" to "4"))
             o.setIntraOpNumThreads(1)
             s = env.createSession(bytes, o)
-            label = "YOLO11n · XNNPACK ×4"
+            label = "YOLO11s · XNNPACK ×4"
         } catch (e: Throwable) {
             val o = OrtSession.SessionOptions()
             o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             o.setIntraOpNumThreads(4)
             s = env.createSession(bytes, o)
-            label = "YOLO11n · CPU ×4"
+            label = "YOLO11s · CPU ×4"
         }
         session = s
         engine = label

@@ -17,6 +17,10 @@ object Labels {
     )
     val VEHICLES = setOf("car", "bus", "truck", "motorcycle", "bicycle", "train")
 
+    /** obstacles found by the depth model, which has no class names */
+    fun kind(k: Int, en: Boolean) = if (en) arrayOf("something", "a wall", "a pole")[k] else arrayOf("حاجة", "حيطة", "عمود")[k]
+    fun kindShort(k: Int, en: Boolean) = if (en) arrayOf("obstacle", "wall", "pole")[k] else arrayOf("عائق", "حيطة", "عمود")[k]
+
     fun name(c: Int, en: Boolean) = if (c in EN.indices) (if (en) EN[c] else AR[c]) else "?"
 
     /** pos: 0 = left, 1 = ahead, 2 = right */

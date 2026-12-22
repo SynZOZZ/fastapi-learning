@@ -42,6 +42,8 @@ const T = {
 const t = () => T[P.lang] || T.ar;
 const nm = c => (P.lang==='en' ? EN : AR)[c];
 const pos3 = o => o.pos==='left'?0:o.pos==='right'?2:1;
+const KIND = { ar:['حاجة','حيطة','عمود'], en:['something','wall','pole'] };
+const lbl = o => o.c < 0 ? KIND[P.lang==='en'?'en':'ar'][o.kind] : nm(o.c);
 
 window.toast = s => toast(s);
 function toast(s){ const e=$('toast'); e.textContent=s; e.style.display='block'; clearTimeout(toast.h); toast.h=setTimeout(()=>e.style.display='none',2600); }
@@ -68,7 +70,7 @@ async function loadModel(){
   await loadScript(ORT_BASE + 'ort.webgpu.min.js');
   ort.env.wasm.wasmPaths = ORT_BASE;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency||2) : 1;
-  const model = await fetchProgress('yolo11n.onnx');
+  const model = await fetchProgress('yolo11s.onnx');
   $('msg').textContent = 'تجهيز المحرك…';
   const wasm = await ort.InferenceSession.create(model, { executionProviders:['wasm'], graphOptimizationLevel:'all' });
   session = wasm; let label = `CPU ×${ort.env.wasm.numThreads}`;
@@ -137,8 +139,14 @@ async function detect(){
 }
 // native: [x,y,w,h,cls,trackId,dist,pos(0 left,1 ahead,2 right),level]
 let nativeQuiet = 0;
-window.nativeDets = (arr, vw, vh, ms, alert) => {
+// depth: [x,y,w,h,dist,kind(0 something,1 wall,2 pole),pos,level] — obstacles YOLO has no name for
+window.nativeDepth = ok => { window.depthOk = ok; };
+window.engineExtra = s => { if(engine !== '—' && !engine.includes(s)){ engine += s; try{ $('iEng').textContent = engine; }catch(e){} } };
+window.nativeDets = (arr, vw, vh, ms, alert, dep) => {
   dets = arr.map(a=>({x:a[0],y:a[1],w:a[2],h:a[3],c:a[4],id:a[5],dist:a[6],pos:['left','ahead','right'][a[7]],level:a[8],name:EN[a[4]]}));
+  if(dep && !dets.some(d => d.level && Math.abs(d.dist - dep[4]) < 0.7))
+    dets.push({x:dep[0],y:dep[1],w:dep[2],h:dep[3],c:-1,dist:dep[4],kind:dep[5],pos:['left','ahead','right'][dep[6]],level:dep[7],name:['obstacle','wall','pole'][dep[5]]});
+  dets.sort((a,b)=>a.dist-b.dist);
   dets.vw=vw; dets.vh=vh; objs = dets.map(d=>({...d, key:d.name+'|'+d.pos})); frames++; $('ms').textContent = ms;
   if(alert) nativeQuiet = Date.now() + 3500;
 };
@@ -153,7 +161,7 @@ function draw(){
   octx.setTransform(dpr,0,0,dpr,0,0); octx.clearRect(0,0,cw,ch); if(!dets.vw) return;
   const s=Math.max(cw/dets.vw,ch/dets.vh), ox=(cw-dets.vw*s)/2, oy=(ch-dets.vh*s)/2;
   octx.lineWidth=3; octx.font='600 14px system-ui'; octx.textBaseline='top';
-  for(const o of objs){ const x=ox+o.x*s,y=oy+o.y*s,txt=`${nm(o.c)} ${o.dist.toFixed(1)}m`, col=(o.level===2||(!NATIVE&&VEH.has(o.name)))?'#ff4d5e':'#ffd400';
+  for(const o of objs){ const x=ox+o.x*s,y=oy+o.y*s,txt=`${lbl(o)} ${o.dist.toFixed(1)}m`, col=(o.level===2||(!NATIVE&&VEH.has(o.name)))?'#ff4d5e':'#ffd400';
     octx.strokeStyle=col; octx.strokeRect(x,y,o.w*s,o.h*s); const tw=octx.measureText(txt).width+10;
     octx.fillStyle=col; octx.fillRect(x,Math.max(0,y-21),tw,21); octx.fillStyle='#000'; octx.fillText(txt,x+5,Math.max(0,y-21)+3); }
 }
@@ -164,10 +172,10 @@ function loop(){ if(!NATIVE) detect(); draw();
 // ---------- speech guidance (calm: each thing is mentioned once) ----------
 // Close objects and collisions are handled natively (beeps, vibration, one short sentence).
 // Here we only narrate useful new things, once per object, never on top of other speech.
-const IMPORTANT = new Set(['person','car','bus','truck','motorcycle','bicycle','train','traffic light','stop sign','bench','chair','couch','dining table','bed','toilet','dog','cat','potted plant','fire hydrant','suitcase','refrigerator','sink','tv']);
+const IMPORTANT = new Set(['wall','pole','obstacle','person','car','bus','truck','motorcycle','bicycle','train','traffic light','stop sign','bench','chair','couch','dining table','bed','toilet','dog','cat','potted plant','fire hydrant','suitcase','refrigerator','sink','tv']);
 const toldId = new Set(), toldCls = new Map();
 let lastTalk = 0;
-function phrase(o){ const T_=t(); return T_.there + nm(o.c) + ' ' + T_.pos[pos3(o)] + T_.comma + T_.far(o.dist); }
+function phrase(o){ const T_=t(); return T_.there + lbl(o) + ' ' + T_.pos[pos3(o)] + T_.comma + T_.far(o.dist); }
 function describeNow(){
   vibrate(30);
   if(!objs.length){ speak(t().none, true); return; }
@@ -280,7 +288,7 @@ function ready(){
   requestAnimationFrame(loop);
 }
 window.nativeReady = (eng, vOk, ovOk) => {             // Android: model + camera are up
-  engine = eng; videoOk = vOk; window.labelsInVideo = !!ovOk; $('ep').textContent = eng; $('iEng').textContent = eng;
+  engine = eng + (window.depthOk ? ' + Depth V2' : ''); videoOk = vOk; window.labelsInVideo = !!ovOk; $('ep').textContent = engine; $('iEng').textContent = engine;
   if(eng === 'error'){ $('msg').textContent = 'Model failed to load'; return; }
   ready();
 };
