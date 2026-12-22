@@ -1,0 +1,49 @@
+name: NoorWayz
+options:
+  bundleIdPrefix: com.yahia
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  NoorWayz:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: NoorWayz
+        excludes:
+          - "Models/**"
+      - path: NoorWayz/Models/yolo11s.mlmodelc
+        type: folder
+        buildPhase: resources
+        optional: true
+      - path: NoorWayz/Models/depth.mlmodelc
+        type: folder
+        buildPhase: resources
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yahia.noorwayz
+        PRODUCT_NAME: NoorWayz
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: "NO"
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+    info:
+      path: NoorWayz/Info.plist
+      properties:
+        CFBundleDisplayName: NoorWayz
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiredDeviceCapabilities: [arkit]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: "نور وايز بيستخدم الكاميرا عشان يقولك إيه اللي قدامك وينبهك من العوائق. NoorWayz uses the camera to describe what is ahead and warn about obstacles."
+        NSMicrophoneUsageDescription: "لتسجيل الصوت مع الفيديو عشان أسرتك تطمن عليك. To record sound with the safety video for your family."
+        NSLocationWhenInUseUsageDescription: "عشان نبعت مكانك لأسرتك في الاستغاثة. To send your location to your family in an emergency."
+        NSPhotoLibraryAddUsageDescription: "لحفظ مقاطع الطوارئ في الصور. To save emergency clips to Photos."

@@ -1,0 +1,64 @@
+name: Build iPhone app
+
+on:
+  push:
+    branches: [ yolo-apk ]
+    paths: [ 'ios/**', 'scripts/export_coreml.py', '.github/workflows/build-ios.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      # CoreML models (YOLO11s + Depth Anything V2): made once, then cached
+      - uses: actions/cache@v4
+        id: models
+        with:
+          path: ios/NoorWayz/Models
+          key: coreml-yolo11s-416-da2metric-168x224-v1-${{ hashFiles('scripts/export_coreml.py') }}
+
+      - uses: actions/setup-python@v5
+        if: steps.models.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.11'
+
+      - name: Make CoreML models
+        if: steps.models.outputs.cache-hit != 'true'
+        run: |
+          pip install --quiet torch==2.4.1 torchvision==0.19.1 coremltools==8.1 transformers==4.46.3 numpy==1.26.4 pillow ultralytics
+          python scripts/export_coreml.py ios/NoorWayz/Models
+          ls -la ios/NoorWayz/Models
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Build
+        run: |
+          cd ios
+          set -o pipefail
+          xcodebuild -project NoorWayz.xcodeproj -scheme NoorWayz -configuration Release -sdk iphoneos \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | grep -E "error:|warning: unre|BUILD|\*\*" | head -80
+
+      - name: Package unsigned IPA
+        run: |
+          cd ios
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/NoorWayz.app Payload/
+          ls Payload/NoorWayz.app
+          zip -qry NoorWayz.ipa Payload
+          ls -la NoorWayz.ipa
+
+      - name: Publish IPA as release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-ipa -y --cleanup-tag || true
+          gh release create latest-ipa ios/NoorWayz.ipa --target ${{ github.sha }} --title "NoorWayz (نور وايز) for iPhone" --notes "Unsigned iPhone build of NoorWayz. Install with Sideloadly or AltStore using your Apple ID."
