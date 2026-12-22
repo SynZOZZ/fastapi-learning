@@ -1,0 +1,41 @@
+name: Web models
+
+on:
+  push:
+    branches: [ yolo-apk ]
+    paths: [ 'scripts/export_depth_web.py', '.github/workflows/web-models.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: depthcache
+        with:
+          path: app/src/main/assets/www/depth.onnx
+          key: depth-da2-metric-indoor-small-168x224-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Depth model (fp32) if not cached
+        if: steps.depthcache.outputs.cache-hit != 'true'
+        run: |
+          pip install --quiet torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet transformers==4.46.3 onnx==1.16.2 onnxruntime==1.20.1 numpy==1.26.4
+          python scripts/export_depth.py app/src/main/assets/www/depth.onnx
+      - name: fp16 copy for WebGPU
+        run: |
+          pip install --quiet onnx==1.16.2 onnxruntime==1.20.1 numpy==1.26.4 onnxconverter-common==1.14.0
+          python scripts/export_depth_web.py app/src/main/assets/www/depth.onnx depth_fp16.onnx
+          ls -la depth_fp16.onnx
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete web-models -y --cleanup-tag || true
+          gh release create web-models depth_fp16.onnx --target ${{ github.sha }} --title "NoorWayz web models" --notes "Depth model (fp16) for the NoorWayz web app."
