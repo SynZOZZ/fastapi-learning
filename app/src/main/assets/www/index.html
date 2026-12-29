@@ -61,7 +61,7 @@ button.red{background:var(--bad);color:#fff}
     <div class="pill" id="ep">—</div>
     <div class="pill" id="recp">REC off</div>
   </div>
-  <div id="dark">اضغط في أي مكان عشان أوصف لك اللي قدامك</div>
+  <div id="dark">المس الشاشة في أي مكان لأصف لك ما أمامك</div>
   <button id="gear" aria-label="الإعدادات للأسرة">⚙</button>
 </div>
 
@@ -83,13 +83,13 @@ button.red{background:var(--bad);color:#fff}
   <div class="row"><label>اللغة<small>Language</small></label>
     <select id="pLang" style="width:150px"><option value="ar">العربية</option><option value="en">English</option></select></div>
   <div class="row"><label>سرعة الكلام<small id="pRateV">1.0×</small></label><input type="range" id="pRate" min="0.6" max="1.8" step="0.1" style="width:160px"></div>
-  <div class="row"><label>وصف هادي للأشياء الجديدة<small>يقول كل حاجة مرة واحدة بس</small></label><input type="checkbox" id="pNarrate"></div>
-  <div class="row"><label>صفارة لما يقرب من حاجة<small>زي حساس ركن العربية: أسرع كل ما يقرب</small></label><input type="checkbox" id="pBeeps"></div>
+  <div class="row"><label>وصف هادئ للأشياء الجديدة<small>يذكر كل شيء مرة واحدة فقط</small></label><input type="checkbox" id="pNarrate"></div>
+  <div class="row"><label>صفّارة عند الاقتراب من شيء<small>مثل حسّاس ركن السيارة: تسرع كلما اقترب</small></label><input type="checkbox" id="pBeeps"></div>
 
   <h3>التسجيل للأسرة</h3>
-  <div class="row"><label>تسجيل فيديو طول اليوم<small>ملفات كل ٥ دقائق في Movies/NoorWayz</small></label><input type="checkbox" id="pRecord"></div>
+  <div class="row"><label>تسجيل فيديو طوال اليوم<small>ملف كل ٥ دقائق في Movies/NoorWayz</small></label><input type="checkbox" id="pRecord"></div>
   <div class="row"><label>تسجيل الصوت مع الفيديو</label><input type="checkbox" id="pAudio"></div>
-  <div class="row"><label>أقصى مساحة (جيجا)<small>يمسح الأقدم تلقائياً، ويحتفظ بالمقاطع المهمة</small></label><input type="number" id="pCap" min="1" max="200" style="width:90px"></div>
+  <div class="row"><label>أقصى مساحة (جيجابايت)<small>تُحذف الأقدم تلقائيًا، وتُحفظ المقاطع المهمة</small></label><input type="number" id="pCap" min="1" max="200" style="width:90px"></div>
   <div class="row"><label>شاشة سوداء لتوفير البطارية</label><input type="checkbox" id="pDark"></div>
 
   <h3>الطوارئ</h3>
@@ -103,11 +103,11 @@ button.red{background:var(--bad);color:#fff}
 
   <h3>طريقة الاستخدام للكفيف</h3>
   <ul id="help">
-    <li><b>لمسة على الشاشة</b> أو <b>زرار خفض الصوت</b>: يوصف كل اللي قدامه.</li>
-    <li><b>ضغط مطوّل ثانيتين على رفع الصوت</b>: رسالة استغاثة بالموقع ومكالمة للأسرة.</li>
-    <li>لما يقرب من حاجة: صفارة هادية، ولو هيخبط: صفارة سريعة واهتزاز وجملة قصيرة.</li>
-    <li>الفيديو بيتسجل وعليه أسماء الحاجات باللون الأصفر.</li>
-    <li>يثبّت الموبايل على الصدر والكاميرا لقدام.</li>
+    <li><b>لمسة على الشاشة</b> أو <b>زر خفض الصوت</b>: يصف كل ما أمامه.</li>
+    <li><b>ضغط مطوّل لثانيتين على زر رفع الصوت</b>: رسالة استغاثة بالموقع ومكالمة للأسرة.</li>
+    <li>عند الاقتراب من شيء: صفّارة هادئة، وعند خطر الاصطدام: صفّارة سريعة واهتزاز وجملة قصيرة.</li>
+    <li>يُسجَّل الفيديو وعليه أسماء الأشياء باللون الأصفر.</li>
+    <li>ثبّت الهاتف على الصدر والكاميرا إلى الأمام.</li>
   </ul>
 
   <div class="btns"><button class="b pri" id="close">حفظ ورجوع</button></div>

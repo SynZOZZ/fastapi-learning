@@ -25,6 +25,12 @@ import android.os.HandlerThread
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.speech.tts.Voice
+import android.speech.tts.UtteranceProgressListener
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -149,6 +155,7 @@ class MainActivity : AppCompatActivity() {
         web.addJavascriptInterface(Bridge(), "Android")
 
         watchThermal()
+        watchPower()
         startTilt()
         if (perms.all { granted(it) }) web.loadUrl(url)
         else ActivityCompat.requestPermissions(this, perms, 1)
@@ -170,7 +177,9 @@ class MainActivity : AppCompatActivity() {
         recording?.stop()
         analysisExec.shutdown()
         depthExec.shutdown()
-        try { (getSystemService(Context.SENSOR_SERVICE) as SensorManager).unregisterListener(tiltListener) } catch (_: Exception) {}
+        try { (getSystemService(Context.SENSOR_SERVICE) as SensorManager).run { unregisterListener(tiltListener); unregisterListener(moveListener) } } catch (_: Exception) {}
+        try { unregisterReceiver(powerRx) } catch (_: Exception) {}
+        dropFocus()
         beeping = false
         overlay?.close(); overlayThread.quitSafely()
         try { tone?.release() } catch (_: Exception) {}
@@ -185,7 +194,7 @@ class MainActivity : AppCompatActivity() {
     private var videoCapture: VideoCapture<Recorder>? = null
     private var videoOk = false
     private var cameraStarted = false
-    @Volatile private var minIntervalMs = 66L      // up to ~15 detections/s; frames in between are dropped, never queued
+    @Volatile private var minIntervalMs = 66L      // 15/s when something is close, 10/s walking, 5/s standing; frames in between are dropped
     @Volatile private var lastRun = 0L
     private val rotM = Matrix()
 
@@ -243,6 +252,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (videoOk) videoCapture = vc
             js("window.nativeReady&&window.nativeReady('$engine',$videoOk,$overlayOk)")
+            js("window.nativePower&&window.nativePower($lowPower)")
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -333,6 +343,10 @@ class MainActivity : AppCompatActivity() {
             feedDepth(raw, rot, now)
             val ds = depthSnap?.takeIf { now - it.at < 900 }
             val alert = handleAlerts(list, ds, now)
+            var nearest = ds?.dist ?: 99f
+            var hot = (ds?.level ?: 0) > 0
+            for (t in list) { if (t.dist < nearest) nearest = t.dist; if (t.level > 0) hot = true }
+            plan(now, nearest, hot)
 
             // upright → sensor, for drawing on the video
             if (overlayOk) {
@@ -367,7 +381,11 @@ class MainActivity : AppCompatActivity() {
             sb.append(']')
             val dj = if (ds == null) "null" else String.format(Locale.US, "[%d,%d,%d,%d,%.2f,%d,%d,%d]",
                 (ds.x * W).toInt(), (ds.y * H).toInt(), (ds.w * W).toInt(), (ds.h * H).toInt(), ds.dist, ds.kind, ds.pos, ds.level)
-            js("window.nativeDets&&window.nativeDets(${sb},$W,$H,$ms,$alert,$dj)")
+            // black screen: nobody looks at boxes, the page only needs fresh objects for narration
+            if (!dimmed || alert == 1 || now - lastJsAt >= 250) {
+                lastJsAt = now
+                js("window.nativeDets&&window.nativeDets(${sb},$W,$H,$ms,$alert,$dj)")
+            }
             if (raw !== rawBmp) raw.recycle()
         } catch (e: Throwable) {
             try { img.close() } catch (_: Throwable) {}
@@ -400,14 +418,17 @@ class MainActivity : AppCompatActivity() {
     }
     private fun startTilt() {
         val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val s = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
-        sm.registerListener(tiltListener, s, SensorManager.SENSOR_DELAY_UI)
+        val s = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (s != null) sm.registerListener(tiltListener, s, SensorManager.SENSOR_DELAY_UI)
+        val lin = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+        if (lin != null) sm.registerListener(moveListener, lin, SensorManager.SENSOR_DELAY_UI) else noMotionSensor = true
     }
 
-    /** hands the newest frame to the depth model whenever it is free (about 3–5 times a second) */
+    /** hands the newest frame to the depth model: about 4 times a second while walking, less when standing still */
     private fun feedDepth(raw: Bitmap, rot: Int, now: Long) {
         val dep = depth ?: return
-        if (depthBusy) return
+        if (depthBusy || now - lastDepthAt < depthEvery) return
+        lastDepthAt = now
         dM.reset(); dM.postRotate(rot.toFloat())
         upR.set(0f, 0f, raw.width.toFloat(), raw.height.toFloat()); dM.mapRect(upR)
         dM.postTranslate(-upR.left, -upR.top)
@@ -434,7 +455,7 @@ class MainActivity : AppCompatActivity() {
         if (dropHits == 3 && now - dropSaid > 15000 && now > quietUntil) {
             dropSaid = now
             val en = isEn
-            say(if (en) "Heads up, the ground drops ahead. Maybe stairs or a kerb." else "خد بالك، الأرض نازلة قدامك. ممكن سلم أو رصيف.",
+            say(if (en) "Heads up, the ground drops ahead. Maybe stairs or a kerb." else "انتبه، هناك انخفاض في الأرض أمامك، ربما درج أو حافة رصيف.",
                 if (en) "en" else "ar", rate, tts?.isSpeaking != true)
             buzz(longArrayOf(0, 90, 120, 90))
             quietUntil = now + 3000
@@ -517,11 +538,11 @@ class MainActivity : AppCompatActivity() {
                 t.vehicle -> "Heads up, there's a $n $w."
                 else -> "Heads up, a $n $w, $f."
             } else when {
-                lvl == 2 && t.vehicle -> "حاسب! فيه $n $w. خليك مكانك لحظة."
-                lvl == 2 && t.ttc < 1.5f -> "اقف! فيه $n $w، $f."
-                lvl == 2 -> "حاسب، فيه $n $w، $f."
-                t.vehicle -> "خد بالك، فيه $n $w."
-                else -> "خد بالك، فيه $n $w، $f."
+                lvl == 2 && t.vehicle -> "انتبه! هناك $n $w. توقف لحظة من فضلك."
+                lvl == 2 && t.ttc < 1.5f -> "قِف! هناك $n $w، $f."
+                lvl == 2 -> "انتبه، هناك $n $w، $f."
+                t.vehicle -> "تنبيه، هناك $n $w."
+                else -> "تنبيه، هناك $n $w، $f."
             }
             say(msg, if (en) "en" else "ar", rate, true)
             if (lvl == 2) buzz(longArrayOf(0, 180, 90, 180))
@@ -542,9 +563,9 @@ class MainActivity : AppCompatActivity() {
                     lvl == 2 -> "Careful, there's $n $w, $f."
                     else -> "Heads up, $n $w, $f."
                 } else when {
-                    lvl == 2 && ds.ttc < 1.5f -> "اقف! فيه $n $w، $f."
-                    lvl == 2 -> "حاسب، فيه $n $w، $f."
-                    else -> "خد بالك، فيه $n $w، $f."
+                    lvl == 2 && ds.ttc < 1.5f -> "قِف! هناك $n $w، $f."
+                    lvl == 2 -> "انتبه، هناك $n $w، $f."
+                    else -> "تنبيه، هناك $n $w، $f."
                 }
                 say(msg, if (en) "en" else "ar", rate, true)
                 if (lvl == 2) buzz(longArrayOf(0, 180, 90, 180))
@@ -580,11 +601,61 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
+    // ---------- adaptive speed: full speed when something is close, lighter when the way is clear ----------
+    @Volatile private var thermalMs = 66L        // floor from the phone's temperature
+    @Volatile private var lowPower = false       // battery saver on, or under 20 % and not charging
+    @Volatile private var lastMoveAt = SystemClock.elapsedRealtime()
+    @Volatile private var noMotionSensor = false
+    @Volatile private var dimmed = false
+    @Volatile private var depthEvery = 250L
+    private var lastDepthAt = 0L
+    private var lastJsAt = 0L
+    private var nearAt = 0L
+
+    private fun plan(now: Long, nearest: Float, hot: Boolean) {
+        if (hot || nearest < 3f) nearAt = now
+        val busy = now - nearAt < 3000                       // something close, or just was
+        val walking = noMotionSensor || now - lastMoveAt < 4000
+        var det = when { busy -> 66L; walking -> 100L; else -> 200L }
+        var dep = when { busy -> 250L; walking -> 300L; else -> 700L }
+        if (lowPower && !busy) { det = maxOf(det, 150L); dep = maxOf(dep, 600L) }
+        val t = thermalMs                                    // a hot phone always wins: it would slow down anyway
+        if (t > 66L) { det = maxOf(det, t); dep = maxOf(dep, t * 3) }
+        minIntervalMs = det; depthEvery = dep
+    }
+
+    private val moveListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
+            if (x * x + y * y + z * z > 0.8f) lastMoveAt = SystemClock.elapsedRealtime()   // > ~0.9 m/s²: walking or turning
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
+
+    private val powerRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = updatePower(if (i.action == Intent.ACTION_BATTERY_CHANGED) i else null)
+    }
+    private fun watchPower() {
+        val f = IntentFilter().apply { addAction(Intent.ACTION_BATTERY_CHANGED); addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) }
+        try { ContextCompat.registerReceiver(this, powerRx, f, ContextCompat.RECEIVER_NOT_EXPORTED)?.let { updatePower(it) } } catch (_: Exception) {}
+    }
+    private fun updatePower(b: Intent?) {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        var low = pm.isPowerSaveMode
+        val bat = b ?: try { registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Exception) { null }
+        if (bat != null) {
+            val lvl = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1); val sc = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            val plugged = bat.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            if (!plugged && lvl >= 0 && sc > 0 && lvl * 100 / sc < 20) low = true
+        }
+        if (low != lowPower) { lowPower = low; js("window.nativePower&&window.nativePower($low)") }
+    }
+
     private fun watchThermal() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         pm.addThermalStatusListener(mainExecutor) { s ->
-            minIntervalMs = when {
+            thermalMs = when {
                 s >= PowerManager.THERMAL_STATUS_CRITICAL -> 600L
                 s >= PowerManager.THERMAL_STATUS_SEVERE -> 300L
                 s >= PowerManager.THERMAL_STATUS_MODERATE -> 140L
@@ -751,7 +822,7 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(e)
     }
 
-    // ================= speech (friendly Egyptian Arabic voice) =================
+    // ================= speech (clear standard Arabic, navigation audio) =================
     private val GOOGLE_TTS = "com.google.android.tts"
     private var arabicOk = false
     private var askedInstall = false
@@ -771,10 +842,18 @@ class MainActivity : AppCompatActivity() {
             if (!arabicOk && engine != null && tts?.defaultEngine != engine) { tts?.shutdown(); initTts(null); return@OnInitListener }
             if (!arabicOk && !askedInstall) {
                 askedInstall = true
-                js("window.toast&&window.toast('حمّل صوت عربي من إعدادات تحويل النص إلى كلام')")
+                js("window.toast&&window.toast('حمّل صوتًا عربيًا من إعدادات تحويل النص إلى كلام')")
                 try { startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) } catch (_: Exception) {}
             }
-            tts?.setPitch(1.05f)
+            tts?.setPitch(1.0f)
+            tts?.setAudioAttributes(ttsAttrs)              // spoken as navigation guidance: ducks music, uses the right volume
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { if (tts?.isSpeaking != true) dropFocus() }
+                @Deprecated("old API") override fun onError(id: String?) { dropFocus() }
+                override fun onError(id: String?, code: Int) { dropFocus() }
+            })
+            useLang(if (isEn) "en" else "ar")              // pick the voice now, so the first sentence starts at once
         }
         tts = if (engine != null) TextToSpeech(this, listener, engine) else TextToSpeech(this, listener)
     }
@@ -785,33 +864,47 @@ class MainActivity : AppCompatActivity() {
                      t.isLanguageAvailable(Locale("ar")) >= TextToSpeech.LANG_AVAILABLE } catch (e: Exception) { false }
     }
 
-    /** best installed voice: offline first, Egyptian for Arabic, highest quality */
+    /** best installed voice: offline first (no delay), highest quality */
     private fun pickVoice(t: TextToSpeech, en: Boolean): Boolean {
         val vs: Set<Voice> = try { t.voices ?: emptySet() } catch (e: Exception) { emptySet() }
         val lang = if (en) "en" else "ar"
         val best = vs.filter { it.locale.language == lang &&
                 !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
-            .sortedWith(compareBy<Voice>({ it.isNetworkConnectionRequired },
-                { if (en) (if (it.locale.country == "US") 0 else 1) else (if (it.locale.country == "EG") 0 else 1) },
-                { -it.quality }))
+            .sortedWith(compareBy<Voice>({ it.isNetworkConnectionRequired }, { -it.quality },
+                { if (en) (if (it.locale.country == "US") 0 else 1) else (if (it.locale.country == "EG" || it.locale.country == "XA") 0 else 1) }))
             .firstOrNull() ?: return false
         return t.setVoice(best) == TextToSpeech.SUCCESS
+    }
+
+    private val ttsAttrs: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private val am by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private val focusReq by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(ttsAttrs).build()
+    }
+    @Volatile private var hasFocus = false
+    private fun dropFocus() { if (hasFocus) { hasFocus = false; try { am.abandonAudioFocusRequest(focusReq) } catch (_: Exception) {} } }
+
+    private fun useLang(lang: String) {
+        val t = tts ?: return
+        if (lang == ttsLang) return
+        val en = lang == "en"
+        if (!pickVoice(t, en)) {
+            val loc = if (en) Locale.US else Locale("ar")
+            if (t.setLanguage(loc) < TextToSpeech.LANG_AVAILABLE && !en) t.setLanguage(Locale("ar", "EG"))
+        }
+        ttsLang = lang
     }
 
     private fun say(text: String, lang: String, rate: Float, urgent: Boolean) {
         val t = tts ?: return
         if (!ttsReady) return
-        if (lang != ttsLang) {
-            val en = lang == "en"
-            if (!pickVoice(t, en)) {
-                val loc = if (en) Locale.US else Locale("ar", "EG")
-                if (t.setLanguage(loc) < TextToSpeech.LANG_AVAILABLE && !en) t.setLanguage(Locale("ar"))
-            }
-            ttsLang = lang
-        }
+        useLang(lang)
         t.setSpeechRate(rate)
         // always replace what is being said: old sentences in a queue are what made it feel late
         if (!urgent && t.isSpeaking) return
+        if (!hasFocus) hasFocus = try { am.requestAudioFocus(focusReq) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED } catch (_: Exception) { false }
         t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "b${System.nanoTime()}")
     }
 
@@ -834,13 +927,13 @@ class MainActivity : AppCompatActivity() {
         val name = p.optString("name", "").ifBlank { if (en) "NoorWayz user" else "مستخدم نور وايز" }
         js("window.onSos&&window.onSos()")
         if (phone.isEmpty()) {
-            say(if (en) "No emergency number is set. Ask your family to set it." else "رقم الطوارئ مش متسجل. اطلب من أسرتك يضبطه.", lang, 1f, true)
+            say(if (en) "No emergency number is set. Ask your family to set it." else "رقم الطوارئ غير مسجَّل. اطلب من أسرتك أن تضيفه من الإعدادات.", lang, 1f, true)
             return
         }
         val l = lastLoc
         val where = if (l != null) "https://maps.google.com/?q=${l.latitude},${l.longitude}" else if (en) "location unknown" else "الموقع غير معروف"
         val msg = if (en) "EMERGENCY from NoorWayz: $name needs help. Location: $where"
-                  else "استغاثة من نور وايز: $name محتاج مساعدة. الموقع: $where"
+                  else "استغاثة من نور وايز: $name يحتاج إلى مساعدة. الموقع: $where"
         var sent = false
         try {
             if (granted(Manifest.permission.SEND_SMS)) {
@@ -850,7 +943,7 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: Exception) {}
         say(if (en) (if (sent) "Emergency message sent. Calling your family now." else "Calling your family now.")
-            else (if (sent) "تم إرسال رسالة الاستغاثة. بتصل بأسرتك دلوقتي." else "بتصل بأسرتك دلوقتي."), lang, 1f, true)
+            else (if (sent) "أُرسلت رسالة الاستغاثة. سأتصل بأسرتك الآن." else "سأتصل بأسرتك الآن."), lang, 1f, true)
         web.postDelayed({
             try {
                 val action = if (granted(Manifest.permission.CALL_PHONE)) Intent.ACTION_CALL else Intent.ACTION_DIAL
@@ -872,6 +965,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun startGps() { gpsWanted = true; runOnUiThread { startLocation() } }
         @JavascriptInterface fun sos() = runOnUiThread { this@MainActivity.sos() }
         @JavascriptInterface fun setDim(dim: Boolean) = runOnUiThread {
+            dimmed = dim
             window.attributes = window.attributes.apply { screenBrightness = if (dim) 0.01f else -1f }
             // in black-screen mode the camera preview is never seen: hide it to save GPU work
             previewView.alpha = if (dim) 0f else 1f

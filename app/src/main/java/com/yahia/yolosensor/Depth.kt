@@ -23,6 +23,10 @@ class Depth(ctx: Context) {
         const val CAM_H = 1.3f          // phone held at chest height, metres
         private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
         private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
+        // (v/255 − mean)/std folded into one multiply-add per channel
+        private val K0 = 1f / (255f * STD[0]); private val B0 = MEAN[0] / STD[0]
+        private val K1 = 1f / (255f * STD[1]); private val B1 = MEAN[1] / STD[1]
+        private val K2 = 1f / (255f * STD[2]); private val B2 = MEAN[2] / STD[2]
     }
     /** kind: 0 = something, 1 = wall, 2 = pole/column. Box in 0..1 of the upright frame. */
     data class Obstacle(val dist: Float, val kind: Int, val x: Float, val y: Float, val w: Float, val h: Float, val pos: Int)
@@ -35,6 +39,8 @@ class Depth(ctx: Context) {
     private val px = IntArray(q)
     private val obs = BooleanArray(q)
     private val tmp = FloatArray(q)
+    private val inArr = FloatArray(3 * q)
+    private val dArr = FloatArray(q)
     val ms get() = lastMs
     @Volatile private var lastMs = 0L
 
@@ -49,13 +55,15 @@ class Depth(ctx: Context) {
         session = try {
             val o = OrtSession.SessionOptions()
             o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            o.addXnnpack(mapOf("intra_op_num_threads" to "3"))
+            Detector.noSpin(o)
+            o.addXnnpack(mapOf("intra_op_num_threads" to "2"))   // YOLO keeps the other big cores
             o.setIntraOpNumThreads(1)
             env.createSession(path, o)
         } catch (e: Throwable) {
             val o = OrtSession.SessionOptions()
             o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            o.setIntraOpNumThreads(3)
+            Detector.noSpin(o)
+            o.setIntraOpNumThreads(2)
             env.createSession(path, o)
         }
         inName = session.inputNames.first()
@@ -65,14 +73,15 @@ class Depth(ctx: Context) {
     fun find(bmp: Bitmap, pitchDeg: Float): Obstacle? {
         val t0 = System.currentTimeMillis()
         bmp.getPixels(px, 0, W, 0, 0, W, H)
+        val a = inArr; val q2 = 2 * q
         for (i in 0 until q) {
             val p = px[i]
-            input.put(i, (((p shr 16) and 0xFF) / 255f - MEAN[0]) / STD[0])
-            input.put(i + q, (((p shr 8) and 0xFF) / 255f - MEAN[1]) / STD[1])
-            input.put(i + 2 * q, ((p and 0xFF) / 255f - MEAN[2]) / STD[2])
+            a[i] = ((p shr 16) and 0xFF) * K0 - B0
+            a[i + q] = ((p shr 8) and 0xFF) * K1 - B1
+            a[i + q2] = (p and 0xFF) * K2 - B2
         }
-        input.rewind()
-        val d = FloatArray(q)
+        input.rewind(); input.put(a); input.rewind()
+        val d = dArr
         OnnxTensor.createTensor(env, input, longArrayOf(1, 3, H.toLong(), W.toLong())).use { t ->
             session.run(mapOf(inName to t)).use { r ->
                 val fb = (r.get(0) as OnnxTensor).floatBuffer

@@ -16,7 +16,7 @@ import java.nio.FloatBuffer
 
 /**
  * Native YOLO11s detector — ONNX Runtime Android with the XNNPACK CPU backend.
- * Tuned for Snapdragon 778G (Galaxy M52): 4 threads on the big cores.
+ * Tuned for Snapdragon 778G (Galaxy M52): 4 threads on the big cores, no busy-waiting between frames.
  * Rotation + letterbox happen in a single bitmap draw, so there is no extra copy per frame.
  */
 class Detector(ctx: Context) {
@@ -36,6 +36,8 @@ class Detector(ctx: Context) {
     private val canvas = Canvas(letter)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val pixels = IntArray(q)
+    private val inArr = FloatArray(3 * q)        // filled in plain Kotlin, then copied to the tensor in one go
+    private var outArr = FloatArray(0)
     private val m = Matrix()
     private val rect = RectF()
 
@@ -50,6 +52,7 @@ class Detector(ctx: Context) {
         try {
             val o = OrtSession.SessionOptions()
             o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            noSpin(o)
             o.addXnnpack(mapOf("intra_op_num_threads" to "4"))
             o.setIntraOpNumThreads(1)
             s = env.createSession(bytes, o)
@@ -57,6 +60,7 @@ class Detector(ctx: Context) {
         } catch (e: Throwable) {
             val o = OrtSession.SessionOptions()
             o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            noSpin(o)
             o.setIntraOpNumThreads(4)
             s = env.createSession(bytes, o)
             label = "YOLO11s · CPU ×4"
@@ -82,13 +86,14 @@ class Detector(ctx: Context) {
         canvas.drawColor(Color.rgb(114, 114, 114))
         canvas.drawBitmap(raw, m, paint)
         letter.getPixels(pixels, 0, SZ, 0, 0, SZ, SZ)
+        val a = inArr; val q2 = 2 * q
         for (i in 0 until q) {
             val p = pixels[i]
-            input.put(i, ((p shr 16) and 0xFF) * INV)
-            input.put(i + q, ((p shr 8) and 0xFF) * INV)
-            input.put(i + 2 * q, (p and 0xFF) * INV)
+            a[i] = ((p shr 16) and 0xFF) * INV
+            a[i + q] = ((p shr 8) and 0xFF) * INV
+            a[i + q2] = (p and 0xFF) * INV
         }
-        input.rewind()
+        input.rewind(); input.put(a); input.rewind()
         val tensor = OnnxTensor.createTensor(env, input, longArrayOf(1, 3, SZ.toLong(), SZ.toLong()))
         val out = ArrayList<Det>()
         tensor.use {
@@ -96,13 +101,16 @@ class Detector(ctx: Context) {
                 val t = res.get(0) as OnnxTensor
                 val shape = t.info.shape          // [1, 84, N]
                 val c = shape[1].toInt(); val n = shape[2].toInt(); val nc = c - 4
-                val d = t.floatBuffer
+                val fb = t.floatBuffer
+                if (outArr.size != c * n) outArr = FloatArray(c * n)
+                val d = outArr; fb.get(d)                // one bulk copy instead of ~300 000 single reads
                 val cand = ArrayList<Det>()
                 for (j in 0 until n) {
                     var best = 0f; var cls = -1
-                    for (k in 0 until nc) { val v = d.get((4 + k) * n + j); if (v > best) { best = v; cls = k } }
+                    var idx = 4 * n + j
+                    for (k in 0 until nc) { val v = d[idx]; if (v > best) { best = v; cls = k }; idx += n }
                     if (best < conf) continue
-                    val cx = d.get(j); val cy = d.get(n + j); val w = d.get(2 * n + j); val h = d.get(3 * n + j)
+                    val cx = d[j]; val cy = d[n + j]; val w = d[2 * n + j]; val h = d[3 * n + j]
                     cand += Det((cx - w / 2 - dx) / r, (cy - h / 2 - dy) / r, w / r, h / r, best, cls)
                 }
                 cand.sortByDescending { it.s }
@@ -122,5 +130,11 @@ class Detector(ctx: Context) {
         return i / (a.w * a.h + b.w * b.h - i)
     }
 
-    companion object { private const val INV = 1f / 255f }
+    companion object {
+        private const val INV = 1f / 255f
+        /** worker threads sleep between frames instead of spinning: much less heat and battery on phones */
+        fun noSpin(o: OrtSession.SessionOptions) {
+            try { o.addConfigEntry("session.intra_op.allow_spinning", "0"); o.addConfigEntry("session.inter_op.allow_spinning", "0") } catch (_: Throwable) {}
+        }
+    }
 }

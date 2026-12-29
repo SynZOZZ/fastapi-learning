@@ -3,7 +3,7 @@
 {
 const SZ = 416, IOU = 0.45, CONF = 0.45;
 const EN = ['person','bicycle','car','motorcycle','airplane','bus','train','truck','boat','traffic light','fire hydrant','stop sign','parking meter','bench','bird','cat','dog','horse','sheep','cow','elephant','bear','zebra','giraffe','backpack','umbrella','handbag','tie','suitcase','frisbee','skis','snowboard','sports ball','kite','baseball bat','baseball glove','skateboard','surfboard','tennis racket','bottle','wine glass','cup','fork','knife','spoon','bowl','banana','apple','sandwich','orange','broccoli','carrot','hot dog','pizza','donut','cake','chair','couch','potted plant','bed','dining table','toilet','tv','laptop','mouse','remote','keyboard','cell phone','microwave','oven','toaster','sink','refrigerator','book','clock','vase','scissors','teddy bear','hair drier','toothbrush'];
-const AR = ['شخص','عجلة','عربية','موتوسيكل','طيارة','أتوبيس','قطر','عربية نقل','مركب','إشارة مرور','حنفية حريق','علامة قف','عداد ركن','دكة','عصفورة','قطة','كلب','حصان','خروف','بقرة','فيل','دب','حمار وحشي','زرافة','شنطة ضهر','شمسية','شنطة إيد','كرافتة','شنطة سفر','فريزبي','زلاجات','لوح تزلج','كورة','طيارة ورق','مضرب بيسبول','جوانتي','سكيت بورد','لوح ركمجة','مضرب تنس','إزازة','كاس','كوباية','شوكة','سكينة','معلقة','طبق','موزة','تفاحة','ساندوتش','برتقانة','بروكلي','جزرة','هوت دوج','بيتزا','دونات','كيكة','كرسي','كنبة','زرع','سرير','ترابيزة','تواليت','شاشة','لابتوب','ماوس','ريموت','كيبورد','موبايل','ميكروويف','فرن','محمصة','حوض','تلاجة','كتاب','ساعة','فازة','مقص','دبدوب','سشوار','فرشة سنان'];
+const AR = ['شخص','دراجة','سيارة','دراجة نارية','طائرة','حافلة','قطار','شاحنة','قارب','إشارة مرور','صنبور حريق','لافتة قف','عداد موقف','مقعد','طائر','قطة','كلب','حصان','خروف','بقرة','فيل','دب','حمار وحشي','زرافة','حقيبة ظهر','مظلة','حقيبة يد','ربطة عنق','حقيبة سفر','قرص طائر','زلاجات','لوح تزلج','كرة','طائرة ورقية','مضرب','قفاز','لوح تزلج بعجلات','لوح ركوب الأمواج','مضرب تنس','زجاجة','كأس','كوب','شوكة','سكين','ملعقة','وعاء','موزة','تفاحة','شطيرة','برتقالة','بروكلي','جزرة','نقانق','بيتزا','كعكة دونات','كعكة','كرسي','أريكة','نبتة','سرير','طاولة','مرحاض','شاشة','حاسوب محمول','فأرة حاسوب','جهاز تحكم','لوحة مفاتيح','هاتف','ميكروويف','فرن','محمصة','حوض','ثلاجة','كتاب','ساعة','مزهرية','مقص','دمية دب','مجفف شعر','فرشاة أسنان'];
 // typical real-world height (m) used for rough distance
 const H = {person:1.7,bicycle:1.1,car:1.5,motorcycle:1.2,bus:3.2,train:3.8,truck:3.2,'traffic light':0.9,'fire hydrant':0.7,'stop sign':0.75,bench:0.9,cat:0.3,dog:0.55,horse:1.6,cow:1.4,sheep:0.8,chair:0.9,couch:0.9,bed:0.6,'dining table':0.75,toilet:0.75,refrigerator:1.7,tv:0.6,laptop:0.25,suitcase:0.6,backpack:0.5,'potted plant':0.6,bottle:0.25,cup:0.12,'cell phone':0.15,umbrella:1.0};
 const VEH = new Set(['car','bus','truck','motorcycle','bicycle','train']);
@@ -24,14 +24,34 @@ try{ Object.assign(P, JSON.parse((A && A.getPrefs ? A.getPrefs() : localStorage.
 if((P.v||0) < 4){ P.v = 4; P.lang = 'ar'; P.beeps = true; saveP(); }   // v4: Arabic voice by default
 function saveP(){ const s = JSON.stringify(P); try{ A && A.setPrefs ? A.setPrefs(s) : localStorage.setItem('basira', s); }catch(e){} }
 
-const STEPS_AR = ['','خطوة واحدة','خطوتين','تلات خطوات','أربع خطوات','خمس خطوات','ست خطوات','سبع خطوات','تمن خطوات','تسع خطوات','عشر خطوات'];
+// Clear standard Arabic, written so Arabic voices read it right: numbers as words with correct agreement,
+// and «بُعد» with a damma so it is read as "distance", not «بَعد» ("after").
+const STEPS_AR = ['','خطوة واحدة','خطوتين','ثلاث خطوات','أربع خطوات','خمس خطوات','ست خطوات','سبع خطوات','ثماني خطوات','تسع خطوات','عشر خطوات'];
+const ONES_G = ['','واحد','اثنين','ثلاثة','أربعة','خمسة','ستة','سبعة','ثمانية','تسعة','عشرة'];          // after «نحو»
+const TENS_G = ['','عشرة','عشرين','ثلاثين','أربعين','خمسين','ستين','سبعين','ثمانين','تسعين'];
+const ONES_N = ['','واحد','اثنان','ثلاثة','أربعة','خمسة','ستة','سبعة','ثمانية','تسعة','عشرة'];          // after «هناك»
+const TENS_N = ['','عشرة','عشرون','ثلاثون','أربعون','خمسون','ستون','سبعون','ثمانون','تسعون'];
+function metresAr(n){
+  if(n<=1) return 'متر واحد'; if(n===2) return 'مترين'; if(n<=10) return ONES_G[n]+' أمتار';
+  if(n===11) return 'أحد عشر مترًا'; if(n===12) return 'اثني عشر مترًا'; if(n<20) return ONES_G[n-10]+' عشر مترًا';
+  if(n<100) return (n%10 ? ONES_G[n%10]+' و' : '') + TENS_G[Math.floor(n/10)] + ' مترًا';
+  return 'مئة متر';
+}
+// a counted masculine noun as the subject: w = {one, two, few (3–10, plural), many (11+, singular accusative)}
+function countAr(n, w){
+  if(n===1) return w.one; if(n===2) return w.two; if(n<=10) return ONES_N[n]+' '+w.few;
+  if(n===11) return 'أحد عشر '+w.many; if(n===12) return 'اثنا عشر '+w.many; if(n<20) return ONES_N[n-10]+' عشر '+w.many;
+  return (n%10 ? ONES_N[n%10]+' و' : '') + TENS_N[Math.floor(n/10)] + ' ' + w.many;
+}
 const T = {
-  ar:{ pos:['على شمالك','قدامك','على يمينك'], there:'فيه ', comma:'، ', and:'، و', none:'مفيش حاجة قدامك دلوقتي، الطريق فاضي',
-       far:d=>{ const n=Math.max(1,Math.round(d/0.7)); return n<=10 ? 'على بعد '+STEPS_AR[n] : `على بعد حوالي ${Math.round(d)} متر`; },
-       more:n=>`وفيه ${n} حاجات تانية حواليك`, people:n=>`فيه ${n} أشخاص حواليك`,
-       ready:'أهلاً بيك، أنا نور وايز ومعاك. هنبهك لو فيه حاجة قريبة منك. ولو عايز تعرف إيه اللي قدامك، المس الشاشة.', recOn:' والتسجيل شغال عشان أسرتك تطمن عليك.',
-       help:'إنت كويس؟ لو محتاج مساعدة، دوس مطوّل على زرار رفع الصوت وهكلم أسرتك.', test:'أهلاً، ده صوتي. لو سامعني كويس يبقى كله تمام.',
-       noVoice:'مفيش صوت عربي على الموبايل. حمّله من إعدادات تحويل النص إلى كلام.' },
+  ar:{ pos:['على يسارك','أمامك مباشرة','على يمينك'], there:'هناك ', comma:'، ', and:'، و', none:'لا يوجد شيء أمامك الآن، والطريق خالٍ.',
+       far:d=>{ const n=Math.max(1,Math.round(d/0.7)); if(n<=10) return 'على بُعد '+STEPS_AR[n];
+                return 'على بُعد نحو '+metresAr(d<12.5 ? Math.round(d) : Math.round(d/5)*5); },
+       more:n=>'وهناك '+countAr(n,{one:'شيء آخر',two:'شيئان آخران',few:'أشياء أخرى',many:'شيئًا آخر'})+' حولك',
+       people:n=>'هناك '+countAr(n,{one:'شخص واحد',two:'شخصان',few:'أشخاص',many:'شخصًا'})+' حولك',
+       ready:'أهلًا بك، أنا نور وايز، وأنا معك. سأنبّهك إذا اقترب منك شيء. وإذا أردت أن تعرف ما أمامك، فالمس الشاشة.', recOn:' والتسجيل يعمل حتى تطمئن أسرتك عليك.',
+       help:'هل أنت بخير؟ إذا احتجت إلى مساعدة، فاضغط مطوّلًا على زر رفع الصوت، وسأتصل بأسرتك.', test:'أهلًا، هذا صوتي. إذا كنت تسمعني بوضوح، فكل شيء على ما يرام.',
+       noVoice:'لا يوجد صوت عربي على الهاتف. حمّله من إعدادات تحويل النص إلى كلام.' },
   en:{ pos:['on your left','in front of you','on your right'], there:'a ', comma:', ', and:', and ', none:'Nothing in front of you right now, the way is clear',
        far:d=>{ const n=Math.max(1,Math.round(d/0.7)); return n===1 ? 'one step away' : n<=10 ? `${n} steps away` : `about ${Math.round(d)} meters away`; },
        more:n=>`and ${n} more things around you`, people:n=>`${n} people around you`,
@@ -42,7 +62,7 @@ const T = {
 const t = () => T[P.lang] || T.ar;
 const nm = c => (P.lang==='en' ? EN : AR)[c];
 const pos3 = o => o.pos==='left'?0:o.pos==='right'?2:1;
-const KIND = { ar:['حاجة','حيطة','عمود'], en:['something','wall','pole'] };
+const KIND = { ar:['شيء','جدار','عمود'], en:['something','wall','pole'] };
 const lbl = o => o.c < 0 ? KIND[P.lang==='en'?'en':'ar'][o.kind] : nm(o.c);
 
 window.toast = s => toast(s);
@@ -151,7 +171,10 @@ window.nativeDets = (arr, vw, vh, ms, alert, dep) => {
   if(alert) nativeQuiet = Date.now() + 3500;
 };
 let heat = 0;
-window.nativeThermal = s => { heat = s; $('iEng').textContent = engine + (s>=2 ? ' · hot, slowed' : ''); };
+let saver = false;
+const engLabel = () => engine + (heat>=2 ? ' · hot, slowed' : '') + (saver ? ' · battery saver' : '');
+window.nativeThermal = s => { heat = s; $('iEng').textContent = engLabel(); };
+window.nativePower = low => { saver = !!low; $('iEng').textContent = engLabel(); };
 let engine = '—', lastDraw = 0;
 function draw(){
   if(P.dark) return;
@@ -167,7 +190,7 @@ function draw(){
 }
 function loop(){ if(!NATIVE) detect(); draw();
   const now=performance.now(); if(now-fpsT>1000){ $('fps').textContent=(frames*1000/(now-fpsT)).toFixed(1); frames=0; fpsT=now; }
-  requestAnimationFrame(loop); }
+  if(P.dark) setTimeout(loop, 500); else requestAnimationFrame(loop); }
 
 // ---------- speech guidance (calm: each thing is mentioned once) ----------
 // Close objects and collisions are handled natively (beeps, vibration, one short sentence).
@@ -194,7 +217,7 @@ function guide(){
     for(const o of objs){
       const hazard = (VEH.has(o.name) && o.dist < 5) || (o.pos==='ahead' && o.dist < 1.0);
       if(!hazard || now - (lastWarn.get(o.key)||0) < 6000) continue;
-      lastWarn.set(o.key, now); speak((P.lang==='en'?'Careful, ':'حاسب، ') + phrase(o), true); vibrate([200,100,200]); return;
+      lastWarn.set(o.key, now); speak((P.lang==='en'?'Careful, ':'انتبه، ') + phrase(o), true); vibrate([200,100,200]); return;
     }
   }
   if(!P.narrate || speaking() || now < nativeQuiet || (A && A.quiet && A.quiet())) return;
